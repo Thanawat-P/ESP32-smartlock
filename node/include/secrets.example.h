@@ -1,0 +1,4 @@
+#pragma once
+#define WIFI_SSID "YOUR_WIFI"
+#define WIFI_PASSWORD "YOUR_PASSWORD"
+#define MQTT_BROKER "192.168.1.100"
