@@ -99,10 +99,6 @@ inline void mqttCallback(
 ) {
 
     if (strcmp(topic, TOPIC_COMMAND) != 0) return;
-#if !ENABLE_ACTUATORS
-    Serial.println("MQTT actuator command ignored: actuators disabled");
-    return;
-#endif
     JsonDocument doc;
 
     DeserializationError error =
@@ -121,22 +117,30 @@ inline void mqttCallback(
 
     if (command == "unlock") {
 
+#if ENABLE_ACTUATORS
         unlockLocker();
 
         mqttClient.publish(
             TOPIC_STATUS,
             "{\"status\":\"unlock_commanded\"}"
         );
+#else
+        Serial.println("MQTT unlock ignored: solenoid disabled");
+#endif
     }
 
     else if (command == "lock") {
 
+#if ENABLE_ACTUATORS
         lockLocker();
 
         mqttClient.publish(
             TOPIC_STATUS,
             "{\"status\":\"lock_commanded\"}"
         );
+#else
+        Serial.println("MQTT lock ignored: solenoid disabled");
+#endif
     }
 
     else if (command == "buzzer") {

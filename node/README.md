@@ -1,22 +1,82 @@
-# Smart Locker ESP32 Node — PlatformIO
+# Smart Locker — ESP32 Node
 
-Adapted from the six original Arduino files for YD-ESP32-23 ESP32-S3 (16 MB quad flash, 8 MB octal PSRAM), using the working COM/UART configuration and Espressif32 platform 6.12.0. Source review only; not compiled or tested on hardware in this environment.
+Firmware สำหรับ **DOIT ESP32 DevKit V1 (ESP-WROOM-32)** ใช้ PlatformIO `espressif32@6.12.0`, Arduino Core 2.0.17 และ C++17 โดยใช้ flash/partition เริ่มต้นของบอร์ด
 
-## Phase 1 — HX711 only (default)
-1. Copy the contents of this node/ into smart-locker/node/. Back up existing platformio.ini and src/main.cpp first. Do not create node/node/.
-2. Open smart-locker/node/ in VS Code with PlatformIO. Use the COM port and one USB power source. Close the Serial Monitor before uploading. Other sensors/actuators should remain disconnected.
-3. Wiring for a compatible 3.3 V HX711 module: VCC -> 3V3, GND -> GND, DOUT -> GPIO4, SCK -> GPIO5. Confirm labels and load cell wire functions with the actual hardware.
-4. Build and upload the default hx711_test environment, then open Serial Monitor at 115200. Optional PlatformIO terminal commands: `pio run -e hx711_test`, `pio run -e hx711_test -t upload`, `pio device monitor -b 115200`.
-5. Record unloaded raw readings, then readings with a known weight. The raw count should change and return close to baseline when removed. No kilograms yet.
+## เริ่มใช้งาน
 
-## Full node (later, not ready for deployment)
-Select locker_full explicitly only after all hardware is tested. Copy include/secrets.example.h to include/secrets.h and set Wi-Fi and broker address; the latter file is ignored by Git. Default node ID and MQTT topic names from the original config are kept. Corrected inconsistent topic macro names in mqtt_handler.h and ArduinoJson 7 dependency. C++17 is enabled for inline variables.
+เปิดโฟลเดอร์ `smart-locker/node/` ใน VS Code พร้อม PlatformIO แล้วรันคำสั่งจากโฟลเดอร์นี้:
 
-Provisional GPIO assignments: HX711 4/5 (current wiring); MPU6050 SDA17/SCL18 (previous lab); DS18B20 6; buzzer 7; solenoid driver 8. Confirm remaining pins and electrical interfaces before wiring. ENABLE_ACTUATORS is 0 by default; MQTT commands are ignored until intentionally enabled. A suitable external solenoid driver, flyback protection, power supply, active polarity and safe default behavior must be verified first. No physical lock-state feedback; statuses report commands only.
+```sh
+pio run -e offline_locker_full                 # Build
+pio run -e offline_locker_full -t upload       # Upload
+pio device monitor -e offline_locker_full -b 115200
+```
 
-Weight is not published until HX711_CALIBRATED is set to 1 with measured HX711_ZERO_OFFSET and signed HX711_CALIBRATION_FACTOR (counts/kg). Auto-tare on boot was removed to avoid zeroing a deposited item. Original MQTT timestamp field is uptime in milliseconds (millis), not wall time. Original Wi-Fi/MQTT reconnect loops are blocking; local alarm logic, acknowledgements, LWT, authentication and robust failure handling are not implemented. Full node is a starting point for Phase 2, not validated production firmware.
+ปิด Serial Monitor ก่อน upload ทุกครั้ง หากหา `pio` ไม่เจอ ใช้ PlatformIO terminal หรือแทนด้วย `~/.platformio/penv/bin/pio` บนเครื่องที่ติดตั้งไว้ในตำแหน่งนี้ หากมีหลายบอร์ด ใช้ `pio device list` แล้วระบุ `--upload-port PORT` สำหรับ upload หรือ `--port PORT` สำหรับ monitor
 
-## Source mapping
-- smart_locker_esp32.ino -> src/locker_main.cpp
-- Original five headers -> include/ (adapted as described)
-- src/main.cpp -> new isolated raw HX711 test
+## เลือกโปรแกรมทดสอบ
+
+เปลี่ยนชื่อหลัง `-e` ในคำสั่งด้านบนตามตาราง แต่ละครั้งต้อง upload ใหม่เพื่อเปลี่ยนโปรแกรมบนบอร์ด
+
+| Environment | การทำงาน |
+| --- | --- |
+| `board_test` | ตรวจ chip, CPU, flash, PSRAM และ heartbeat ทุก 2 วินาที โดยไม่ใช้ sensor หรือ Wi-Fi |
+| `hx711_test` | อ่าน HX711 เป็น raw counts |
+| `mpu6050_test` | อ่าน Accel (m/s²) และ Gyro (rad/s) |
+| `ky001_test` | อ่านอุณหภูมิ DS18B20 (°C) |
+| `buzzer_test` | เล่นทำนองทดสอบ passive buzzer |
+| `solenoid_test` | สั่ง relay ทำงาน 500 ms แล้วพัก 5 วินาที วนซ้ำ |
+| `offline_locker_full` | อ่าน sensor รวมผ่าน Serial และรับคำสั่งทดสอบ actuator โดยไม่ใช้ Wi-Fi/MQTT |
+| `locker_full` | ส่งค่า sensor ผ่าน MQTT และรับคำสั่ง actuator ผ่าน MQTT/Serial |
+
+ค่าเริ่มต้นใน `platformio.ini` คือ `default_envs = offline_locker_full` ให้มีบรรทัด `default_envs` ที่ไม่ใช่ comment เพียงบรรทัดเดียว ไม่ต้องแก้ `ENABLE_NETWORK` เพื่อสลับโหมด สำหรับบอร์ดที่ยังไม่เคยตรวจ ให้เริ่มด้วย `board_test` โดยถอดอุปกรณ์ภายนอกก่อน
+
+## การต่อสาย
+
+ใช้หมายเลข **GPIO** ไม่ใช่ลำดับขาบน header ค่าทั้งหมดกำหนดใน `include/config.h`
+
+| อุปกรณ์ | สัญญาณ → GPIO |
+| --- | --- |
+| HX711 | DOUT → 32, SCK → 33 |
+| MPU6050 | SDA → 21, SCL → 22; I2C address `0x68` |
+| KY-001 / DS18B20 | DATA → 25 |
+| Passive buzzer / driver | สัญญาณควบคุม → 26 |
+| Relay / solenoid driver | IN → 27 |
+
+- ปิดไฟก่อนแก้สาย ใช้โมดูล sensor ที่รองรับไฟเลี้ยงและ logic 3.3V พร้อม GND ร่วม ห้ามป้อน 5V เข้า GPIO
+- DS18B20 ใช้ไฟเลี้ยงแบบสามสาย และ pull-up DATA ไป 3V3 ประมาณ 4.7 kΩ หากโมดูลไม่มีให้
+- Relay และ buzzer driver ต้องรับสัญญาณ 3.3V ได้ ใช้ไฟเลี้ยงตามสเปกโมดูล ส่วน solenoid ต้องมีแหล่งจ่ายภายนอกและวงจรป้องกันแรงดันย้อน ห้ามจ่ายไฟ solenoid จาก GPIO หรือขา 3V3
+- Relay ปัจจุบันใช้ **HIGH = ทำงาน, LOW = หยุด** ตามโปรแกรมเดิมที่ผู้ใช้รายงานว่าทำงานได้ ควรมี external pull-down ให้หยุดระหว่าง reset และตรวจ polarity ใหม่เมื่อเปลี่ยนโมดูล
+
+## ทดสอบ actuator ในโหมดรวม
+
+ทั้ง `offline_locker_full` และ `locker_full` รับคำสั่งหลังแสดง `System Ready!` พิมพ์หนึ่งตัวอักษรแล้วกด **Enter**:
+
+| คำสั่ง | การทำงาน |
+| --- | --- |
+| `b` | Buzzer ดัง 2 kHz นาน 250 ms แล้วหยุด |
+| `s` | Solenoid ทำงาน 500 ms แล้วหยุด |
+| `x` | ปิด buzzer และสั่ง relay กลับระดับหยุด |
+| `h` | แสดงคำสั่ง |
+
+ไม่มีการสั่งเสียงหรือ solenoid อัตโนมัติตอนเปิดโปรแกรมรวม ระหว่าง pulse จะพักการอ่าน sensor ชั่วคราว ในโหมด online การรอ Wi-Fi/MQTT อาจทำให้รับคำสั่งช้า จึงไม่ควรใช้ `x` เป็น emergency stop
+
+ปัจจุบัน `ENABLE_BUZZER`, `ENABLE_ACTUATORS` และ `SOLENOID_POLARITY_VERIFIED` เป็น `1` ตั้ง gate ของอุปกรณ์เป็น `0` ใน `config.h` เพื่อปิดใช้งาน; ขาจะเป็น INPUT และ relay ต้องมีวงจรกำหนดระดับ idle ภายนอก การเปิด solenoid ขณะ polarity flag เป็น `0` จะไม่ผ่านการคอมไพล์
+
+## เชื่อม Wi-Fi / MQTT
+
+ใช้ `locker_full` และคัดลอก `include/secrets.example.h` เป็น `include/secrets.h` หากยังไม่มี จากนั้นตั้งค่าในเครื่อง:
+
+- `WIFI_SSID`: ชื่อ Wi-Fi 2.4 GHz
+- `WIFI_PASSWORD`: รหัสผ่าน Wi-Fi
+- `MQTT_BROKER`: IP ของเครื่องที่รัน broker; port ปัจจุบันคือ `1883`
+
+บันทึกแล้ว upload ใหม่ หากขึ้น `Connecting to WiFi.....` ให้ตรวจ Wi-Fi หากขึ้น `Connecting to MQTT...` ซ้ำ ให้ตรวจ broker และเครือข่าย ไฟล์ credential ถูก ignore โดย Git ห้าม commit credentials หรือ firmware ที่มีข้อมูลเหล่านี้
+
+Topics อยู่ใต้ `locker/01/` ดู payload และคำสั่งที่ `include/mqtt_handler.h` ค่า timestamp เป็น uptime หน่วย ms และสถานะ lock เป็นผลการสั่งงาน ไม่ใช่สถานะที่วัดจากตัวล็อกจริง
+
+## สถานะที่ควรทราบ
+
+- **HX711 ยังไม่ calibrated:** โหมด offline แสดง raw counts เท่านั้น ส่วน online ยังไม่ส่ง `weight_kg` จนกว่าจะตั้ง offset/factor ที่วัดจริงและเปิด `HX711_CALIBRATED` ไม่มี auto-tare ตอนเปิดบอร์ด
+- Build ผ่านทั้ง 8 environments ล่าสุดวันที่ 2026-11-27 พร้อมตรวจ logic ด้วย GPIO/Serial จำลอง ผล build ไม่ยืนยันการทำงานของฮาร์ดแวร์จริง
+- ก่อนใช้งานรวม ให้ตรวจคำสั่ง actuator, พฤติกรรมตอน reset, calibration และการส่งข้อมูล MQTT กับอุปกรณ์จริง

@@ -28,6 +28,9 @@ struct MotionData {
     float ax;
     float ay;
     float az;
+    float gx;
+    float gy;
+    float gz;
     float magnitude;
     float vibration;
 };
@@ -108,6 +111,10 @@ inline bool readMotion(MotionData &data) {
     data.ax = a.acceleration.x;
     data.ay = a.acceleration.y;
     data.az = a.acceleration.z;
+
+    data.gx = g.gyro.x;
+    data.gy = g.gyro.y;
+    data.gz = g.gyro.z;
 
     data.magnitude = sqrt(
         data.ax * data.ax +
