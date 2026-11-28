@@ -62,6 +62,7 @@ inline void publishMotion(MotionData m) {
     publishJSON(TOPIC_MOTION,doc);
 }
 inline void queueMQTTAlert(const AlertEvent& event) {
+    if(MQTT_LEGACY_COMPAT&&!event.active)return; // Old Gateway treats every notification as an alert.
     const char* canonical=nullptr;
     const char* severity="high";
     switch(event.type){
@@ -79,9 +80,21 @@ inline void queueMQTTAlert(const AlertEvent& event) {
     mqttQueue(TOPIC_ALERT,doc);mqttStatusDue=true;
 }
 inline void mqttAckAt(const char* id,const char* action,const char* status,const char* reason,uint32_t timestamp) {
+#if MQTT_LEGACY_COMPAT
+    // Cancellation/duplicates do not prove non-execution. Let the Gateway time out.
+    const bool complete=!strcmp(status,"completed");
+    if(!complete&&(strcmp(status,"rejected")||!strcmp(reason,"duplicate")))return;
+    JsonDocument doc;mqttMetadata(doc);doc["command_id"]=id;doc["action"]=action;
+    doc["success"]=complete;doc["physical_confirmed"]=false;doc["timestamp"]=timestamp;
+    doc["lock_state"]=complete&&!strcmp(action,"unlock")?"unlock_commanded":
+                       (complete&&!strcmp(action,"lock")?"lock_commanded":"unknown");
+    if(!complete)doc["error"]=reason;
+    mqttQueue(TOPIC_ACK,doc);
+#else
     JsonDocument doc;mqttMetadata(doc);doc["command_id"]=id;doc["action"]=action;doc["status"]=status;doc["reason"]=reason;
     doc["timestamp"]=timestamp;
     doc["physical_confirmed"]=false;mqttQueue(TOPIC_ACK,doc);
+#endif
 }
 inline void mqttAck(const char* id,const char* action,const char* status,const char* reason) {
     mqttAckAt(id,action,status,reason,millis());
@@ -93,6 +106,22 @@ inline bool mqttPulseTracked=false,mqttPulseStarted=false;
 inline uint32_t mqttPulseStart=0;
 inline char mqttBeepId[49]{};
 inline bool mqttBeepTracked=false,mqttBeepStarted=false;
+#if MQTT_LEGACY_COMPAT
+inline unsigned mqttLegacyNextSlot=0;
+inline bool mqttLegacyConnected=false,mqttLegacyStatusCleared=false;
+inline void mqttLegacyDisconnect() {
+    // Keep recent command IDs across reconnects, but never replay their results.
+    unsigned kept=0;
+    for(unsigned i=0;i<mqttCount;++i){
+        auto& entry=mqttOutbox[(mqttHead+i)%MQTT_OUTBOX_SIZE];
+        if(strcmp(entry.topic,TOPIC_ACK))mqttOutbox[(mqttHead+kept++)%MQTT_OUTBOX_SIZE]=entry;
+        else ++mqttDropped;
+    }
+    mqttCount=kept;
+    mqttPulseTracked=mqttBeepTracked=false;
+    mqttLegacyConnected=mqttLegacyStatusCleared=false;
+}
+#endif
 inline void serviceMQTTActuatorEvents() {
     if(mqttPulseTracked){
         if(solenoidActive&&!mqttPulseStarted){mqttPulseStarted=true;mqttPulseStart=solenoidStartedAt;mqttAckAt(mqttPulseId,"unlock","started","relay_active",solenoidStartedAt);}
@@ -123,11 +152,54 @@ inline const char* mqttString(JsonVariantConst value) {
     const char* s=value.as<const char*>();
     return strlen(s)==value.as<JsonString>().size()?s:""; // Embedded NUL is not a valid ID/enum suffix.
 }
+#if MQTT_LEGACY_COMPAT
+inline void mqttLegacyCommand(JsonDocument& doc) {
+    const char* id=mqttString(doc["command_id"]);
+    const char* action=mqttString(doc["action"]);
+    if(!mqttValidId(id)){mqttAck("",action,"rejected","invalid_command_id");return;}
+    for(const auto& seen:mqttSeen)if(seen.used&&!strcmp(seen.id,id))return;
+    // Strict legacy shape: partial/full shared envelopes are rejected, never downgraded.
+    for(JsonPair field:doc.as<JsonObject>()){
+        const char* key=field.key().c_str();
+        if(field.key().size()!=strlen(key)||
+           (strcmp(key,"command_id")&&strcmp(key,"action")&&strcmp(key,"state"))){
+            mqttAck(id,action,"rejected","invalid_legacy_fields");return;
+        }
+    }
+    const bool unlock=!strcmp(action,"unlock"),lock=!strcmp(action,"lock"),buzzer=!strcmp(action,"buzzer");
+    if(!unlock&&!lock&&!buzzer){mqttAck(id,action,"rejected","unknown_action");return;}
+    const bool hasState=!doc["state"].isUnbound();
+    const char* state=hasState?mqttString(doc["state"]):"on";
+    if((!buzzer&&hasState)||(buzzer&&strcmp(state,"on")&&strcmp(state,"off"))){
+        mqttAck(id,action,"rejected","invalid_buzzer_state");return;
+    }
+    // Bounded memory: retain the last 32 validated IDs for this boot, without a TTL.
+    auto& seen=mqttSeen[mqttLegacyNextSlot];
+    mqttLegacyNextSlot=(mqttLegacyNextSlot+1)%MQTT_COMMAND_CACHE_SIZE;
+    seen.used=true;snprintf(seen.id,sizeof seen.id,"%s",id);
+    if((unlock||lock)&&!ENABLE_ACTUATORS){mqttAck(id,action,"rejected","solenoid_disabled");return;}
+    if(buzzer&&!ENABLE_BUZZER){mqttAck(id,action,"rejected","buzzer_disabled");return;}
+    if(unlock){
+        if(!unlockLocker()){mqttAck(id,action,"rejected","busy_or_cooldown");return;}
+        snprintf(mqttPulseId,sizeof mqttPulseId,"%s",id);mqttPulseTracked=true;mqttPulseStarted=false;
+    }else if(lock){
+        lockLocker();serviceMQTTActuatorEvents();mqttAck(id,action,"completed","output_commanded");
+    }else if(!strcmp(state,"off")){
+        buzzerOff();serviceMQTTActuatorEvents();mqttAck(id,action,"completed","output_commanded");
+    }else{
+        if(!requestRemoteBeep(BUZZER_TEST_MS)){mqttAck(id,action,"rejected","buzzer_busy");return;}
+        snprintf(mqttBeepId,sizeof mqttBeepId,"%s",id);mqttBeepTracked=true;mqttBeepStarted=false;
+    }
+}
+#endif
 inline void mqttCallback(char* topic,byte* payload,unsigned length) {
     if(strcmp(topic,TOPIC_COMMAND))return;
     serviceMQTTActuatorEvents(); // Settle any earlier operation before reusing its observer record.
     JsonDocument doc;
     if(length>768||deserializeJson(doc,payload,length)||!doc.is<JsonObject>()){mqttAck("","","rejected","invalid_json");return;}
+#if MQTT_LEGACY_COMPAT
+    mqttLegacyCommand(doc);
+#else
     const char* id=mqttString(doc["command_id"]);
     const char* action=mqttString(doc["action"]);
     if(!mqttValidId(id)){mqttAck("",action,"rejected","invalid_command_id");return;}
@@ -167,6 +239,7 @@ inline void mqttCallback(char* topic,byte* payload,unsigned length) {
     mqttAck(id,action,"accepted",(unlock||timed)?"queued":"output_commanded");
     if(!unlock&&!timed)mqttAck(id,action,"completed","output_commanded");
     if(unlock||lock){JsonDocument status;status["status"]=unlock?"unlock_commanded":"lock_commanded";mqttQueue(TOPIC_STATUS,status);}
+#endif
 }
 inline uint16_t mqttStateBits() {
     const uint32_t now=millis();
@@ -180,13 +253,23 @@ inline uint16_t mqttStateBits() {
 inline uint16_t mqttPublishedState=UINT16_MAX;
 inline bool mqttStatus() {
     JsonDocument doc;mqttMetadata(doc);doc["status"]="online";doc["command_session"]=mqttSession;
+#if MQTT_LEGACY_COMPAT
+    doc["contract_revision"]="gateway-legacy";
+    if(timedActuatorBusy())return false;
+    // A non-retained online update alone would leave an old retained snapshot intact.
+    if(!mqttLegacyStatusCleared){
+        if(!mqttClient.publish(TOPIC_STATUS,"",true)){++mqttPublishFailures;return false;}
+        mqttLegacyStatusCleared=true;
+    }
+#else
     doc["contract_revision"]=MQTT_CONTRACT_REVISION;
+#endif
     const uint16_t state=mqttStateBits();
     doc["tamper_state"]=alertManager.tamperState==TamperState::Normal?"NORMAL":(alertManager.tamperState==TamperState::Active?"ACTIVE":"RECOVERY");
     doc["temperature_alert"]=bool(state&8);doc["weight_alert"]=bool(state&16);doc["orientation_alert"]=bool(state&32);
     doc["motion_valid"]=bool(state&1);doc["weight_valid"]=bool(state&2);doc["temperature_valid"]=bool(state&4);
     doc["outbox_dropped"]=mqttDropped;doc["publish_failures"]=mqttPublishFailures;
-    if(!publishJSON(TOPIC_STATUS,doc,true))return false;
+    if(!publishJSON(TOPIC_STATUS,doc,!MQTT_LEGACY_COMPAT))return false;
     mqttStatusDue=false;mqttLastStatus=millis();mqttPublishedState=state;return true;
 }
 inline void checkMQTTSensorHealth() {
@@ -201,10 +284,12 @@ inline void checkMQTTSensorHealth() {
         // First health report is explicit for failed sensors; healthy startup is not an alarm.
         static bool known[3]={};
         if((known[i]&&current[i]!=previous[i])||(!known[i]&&!current[i])){
+            if(!MQTT_LEGACY_COMPAT||!current[i]){
             JsonDocument doc;mqttMetadata(doc);doc["event_id"]=++mqttEventSequence;
             if(!mqttEventSequence)doc["event_id"]=++mqttEventSequence;
             doc["event"]="sensor_error";doc["source_event"]="sensor_failure";doc["severity"]="medium";
             doc["reason"]="invalid_or_stale";doc["sensor"]=names[i];doc["state"]=current[i]?"clear":"active";mqttQueue(TOPIC_ALERT,doc);mqttStatusDue=true;
+            }
         }
         known[i]=true;previous[i]=current[i];
     }
@@ -224,18 +309,39 @@ inline void connectMQTT() {
     if(attempted&&uint32_t(millis()-lastAttempt)<MQTT_RETRY_MS)return;
     attempted=true;
     char will[160];snprintf(will,sizeof will,"{\"status\":\"offline\",\"device_id\":\"%s\",\"boot_id\":\"%s\"}",MQTT_CLIENT_ID,mqttBoot);
-    mqttNonce(mqttSession);for(auto& seen:mqttSeen)seen.used=false;
-    if(mqttClient.connect(mqttNetworkId,MQTT_USERNAME[0]?MQTT_USERNAME:nullptr,MQTT_PASSWORD[0]?MQTT_PASSWORD:nullptr,TOPIC_STATUS,0,true,will)){
+    mqttNonce(mqttSession);
+#if MQTT_LEGACY_COMPAT
+    mqttLegacyDisconnect();
+#else
+    for(auto& seen:mqttSeen)seen.used=false;
+#endif
+    if(mqttClient.connect(mqttNetworkId,MQTT_USERNAME[0]?MQTT_USERNAME:nullptr,MQTT_PASSWORD[0]?MQTT_PASSWORD:nullptr,TOPIC_STATUS,0,!MQTT_LEGACY_COMPAT,will)){
         // A fresh clean session never accepts the preceding connection's commands.
         if(!mqttClient.subscribe(TOPIC_COMMAND)){++mqttPublishFailures;wifiClient.stop();}
-        else{mqttStatusDue=true;mqttStatus();Serial.println("MQTT connected; subscription requested");}
+        else{
+#if MQTT_LEGACY_COMPAT
+            mqttLegacyConnected=true;
+#endif
+            mqttStatusDue=true;mqttStatus();Serial.println("MQTT connected; subscription requested");
+        }
     }else Serial.printf("MQTT connection failed: %d\n",mqttClient.state());
     lastAttempt=millis();
 }
 inline void mqttLoop() {
     if(!mqttConfigured||timedActuatorBusy())return;
-    if(WiFi.status()!=WL_CONNECTED){wifiClient.stop();return;}
-    if(!mqttClient.connected())connectMQTT();
+    if(WiFi.status()!=WL_CONNECTED){
+        wifiClient.stop();
+#if MQTT_LEGACY_COMPAT
+        if(mqttLegacyConnected)mqttLegacyDisconnect();
+#endif
+        return;
+    }
+    if(!mqttClient.connected()){
+#if MQTT_LEGACY_COMPAT
+        if(mqttLegacyConnected)mqttLegacyDisconnect();
+#endif
+        connectMQTT();
+    }
     if(!mqttClient.connected())return;
     mqttClient.loop(); // May queue a pulse; it starts only after returning to main loop.
     if(timedActuatorBusy())return;

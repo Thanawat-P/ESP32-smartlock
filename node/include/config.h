@@ -20,6 +20,10 @@
 #endif
 #define MQTT_CLIENT_ID "ESP32_LOCKER_01"
 #define MQTT_CONTRACT_REVISION "shared-v1"
+// Explicit opt-in via the locker_gateway_compat PlatformIO environment only.
+#ifndef MQTT_LEGACY_COMPAT
+#define MQTT_LEGACY_COMPAT 0
+#endif
 #define LOCKER_ID "01"
 #define MQTT_KEEPALIVE_S 15
 #define MQTT_STATUS_MS 5000UL
