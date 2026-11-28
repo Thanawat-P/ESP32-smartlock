@@ -99,7 +99,7 @@ inline bool readWeight(float &weight) {
 
     weight = scale.get_units(1);
 
-    return isfinite(weight);
+    return validWeight(weight);
 }
 
 // =====================================
@@ -216,6 +216,10 @@ inline void pollSensors(void (*service)() = nullptr) {
         ++sensorData.weight.sequence;
         ++sensorData.rawWeight.sequence;
     }
+    // A not-ready cache ages out permanently until a new valid sample arrives;
+    // it must not become fresh again after a complete millis() rollover.
+    if (!readingFresh(sensorData.weight, millis(), WEIGHT_MAX_AGE_MS)) sensorData.weight.valid = false;
+    if (!readingFresh(sensorData.rawWeight, millis(), WEIGHT_MAX_AGE_MS)) sensorData.rawWeight.valid = false;
     if (service) service();
     now = millis();
     if (uint32_t(now - tempRequestTime) >= 750 &&

@@ -4,7 +4,7 @@
 #include "config.h"
 #include "sensor_data.h"
 
-// Local event interface only. TOPIC_ALERT has no agreed payload contract yet.
+// Local detection interface; MQTT mapping is separate from detector algorithms.
 enum class AlertType { Tamper, Acceleration, Rotation, Orientation, Temperature, Weight };
 enum class TamperState { Normal, Active, Recovery };
 struct MotionAlertSnapshot {
@@ -235,7 +235,7 @@ struct AlertManager {
     void disarmWeightMonitoring() { weightArmed = weightContinuous = false; weight = {}; }
     bool armWeightMonitoring(const SensorReading<float>& reference, uint32_t now) {
         if (!ENABLE_WEIGHT_ALERTS || !readingFresh(reference, now, WEIGHT_MAX_AGE_MS) ||
-            !isfinite(reference.value)) return false;
+            !validWeight(reference.value)) return false;
         referenceWeight = reference.value;
         weightArmed = true;
         weight = {};
@@ -300,7 +300,7 @@ struct AlertManager {
 
         const auto& wr = data.weight;
         if (!ENABLE_WEIGHT_ALERTS || !weightArmed || authorizedAccess) return;
-        if (!readingFresh(wr, now, WEIGHT_MAX_AGE_MS) || !isfinite(wr.value)) {
+        if (!readingUsable(wr, now, WEIGHT_MAX_AGE_MS, validWeight)) {
             weight.interrupt(); weightContinuous = false;
         }
         else if (!weightSeen || wr.sequence != weightSequence) {

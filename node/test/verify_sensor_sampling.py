@@ -17,12 +17,12 @@ struct WireMock{
 ''',
 'HX711.h': r'''
 #pragma once
-inline bool hxReady=true;inline int hxReads=0;
+inline bool hxReady=true,hxForced=false;inline int hxReads=0;inline long hxRaw=11358;inline float hxValue=0;
 class HX711{public:
  float factor=0;long offset=0;
  void begin(int,int){} void set_scale(float f){factor=f;} void set_offset(long n){offset=n;}
  bool is_ready(){return hxReady;}
- float get_units(int n){assert(n==1);++hxReads;return (11358-offset)/factor;}
+ float get_units(int n){assert(n==1);++hxReads;return hxForced?hxValue:(hxRaw-offset)/factor;}
  long read(){++hxReads;return 11358;}
 };
 ''',
@@ -84,10 +84,61 @@ int main(){
  clockMs=2750;tempValue=std::numeric_limits<float>::quiet_NaN();pollSensors();assert(!sensorData.temperature.valid);
  clockMs=3750;tempValue=50;pollSensors();assert(sensorData.temperature.valid&&tempReads==4);
  assert(addressSearches==1); // No repeated ROM searches.
- mpuReady=false;clockMs=4000;pollSensors();assert(!sensorData.motion.valid);
+ // Shared range predicate rejects finite disconnected-zero raw and implausible values.
+ hxRaw=0;clockMs=3900;pollSensors();assert(!sensorData.weight.valid);
+ for(float v:{-1.5310632f,-.00001f,10.0001f,NAN,INFINITY}){
+  hxForced=true;hxValue=v;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
+ }
+ for(float v:{0.0f,.44f,5.1f,10.0f}){
+  hxValue=v;clockMs+=100;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==v);
+ }
+ assert(validTemperature(-55)&&validTemperature(125)&&!validTemperature(-55.01f)&&!validTemperature(125.01f));
+ MotionData limits{100,-100,0,0,0,0,141.421f,131.615f,0};assert(validMotion(limits));
+ limits.ax=100.01f;assert(!validMotion(limits));limits.ax=100;
+ limits.magnitude=175.01f;assert(!validMotion(limits));limits.magnitude=175;
+ limits.vibration=175.01f;assert(!validMotion(limits));limits.vibration=175;assert(validMotion(limits));
+ mpuReady=false;clockMs+=100;pollSensors();assert(!sensorData.motion.valid);
  for(auto&e:events)assert(e.type!="delay");
  puts("PASS");
 }
 '''.replace('SENSORS',str(p/'include/sensors.h'))
+integration = r'''
+#include <Arduino.h>
+#include "config.h"
+#include "SENSORS"
+#include "SOURCE"
+JsonDocument status(){mqttStatus();JsonDocument d;assert(!deserializeJson(d,published.back()));return d;}
+JsonDocument event(unsigned i){JsonDocument d;assert(i<mqttCount);assert(!deserializeJson(d,mqttOutbox[(mqttHead+i)%MQTT_OUTBOX_SIZE].body));return d;}
+unsigned weightMessages(){unsigned n=0;for(auto& topic:publishedTopics)if(topic==TOPIC_WEIGHT)++n;return n;}
+int main(){
+ initActuators();initSensors();initAlertManager(reportLocalAlert);initMQTT();wifiStatus=WL_CONNECTED;mqttUp=true;
+ hxRaw=0;pollSensors();assert(!sensorData.weight.valid);checkMQTTSensorHealth();reportSensorData();
+ assert(weightMessages()==0&&!status()["weight_valid"].as<bool>()); // Disconnected all-zero raw is not fake zero kg.
+ clockMs=3000;pollSensors();checkMQTTSensorHealth();assert(mqttCount==1);
+ assert(event(0)["event"]=="sensor_error"&&event(0)["sensor"]=="hx711"&&event(0)["state"]=="active");
+ hxRaw=11358;clockMs=3100;pollSensors();checkMQTTSensorHealth();assert(event(1)["state"]=="clear");
+ assert(status()["weight_valid"].as<bool>());reportSensorData();assert(weightMessages()==1);
+ hxReady=false;clockMs=3500;pollSensors();assert(status()["weight_valid"].as<bool>());
+ clockMs=3601;pollSensors();checkMQTTSensorHealth();assert(!status()["weight_valid"].as<bool>()&&event(2)["state"]=="active");
+ auto count=weightMessages();reportSensorData();assert(weightMessages()==count);
+ clockMs=sensorData.weight.timestamp;pollSensors();assert(!sensorData.weight.valid&&!status()["weight_valid"].as<bool>()); // A full uptime wrap cannot resurrect aged-out weight.
+ hxReady=true;hxForced=true;
+ for(float v:{-1.5310632f,-.00001f,NAN,INFINITY,10.0001f}){
+  hxValue=v;clockMs+=100;pollSensors();assert(!sensorData.weight.valid&&!status()["weight_valid"].as<bool>());
+  reportSensorData();assert(weightMessages()==count);
+ }
+ for(float v:{0.0f,5.1f,10.0f}){
+  hxValue=v;clockMs+=100;pollSensors();assert(status()["weight_valid"].as<bool>());
+  reportSensorData();assert(weightMessages()==++count);
+ }
+ tempValue=125;clockMs+=1000;pollSensors();assert(status()["temperature_valid"].as<bool>());
+ reportSensorData();bool hot=false;for(unsigned i=0;i<published.size();++i)if(publishedTopics[i]==TOPIC_TEMPERATURE){JsonDocument d;deserializeJson(d,published[i]);if(d["temperature_c"]==125)hot=true;}assert(hot);
+ MotionData vibration{100,-100,0,0,0,0,141.421f,131.615f,0};publishMotion(vibration);
+ JsonDocument motion;deserializeJson(motion,published.back());assert(motion["vibration_score"].as<float>()>10);
+ puts("PASS");
+}
+'''.replace('SENSORS',str(p/'include/sensors.h')).replace('SOURCE',str(p/'src/locker_main.cpp'))
+
 if __name__=='__main__':
-    run_checks(source,'Acquisition scheduling, readiness, I2C failure, SI units, asynchronous temperature', sensor_stub='', extra_headers=headers)
+    run_checks(source,'Acquisition scheduling, readiness, shared ranges, I2C failure, SI units, asynchronous temperature', sensor_stub='', extra_headers=headers)
+    run_checks(integration,'Actual acquisition -> telemetry/status/health consistency; negative/zero/stale/over-range', net=1, sensor_stub='', extra_headers=headers)

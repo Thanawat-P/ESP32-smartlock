@@ -22,7 +22,7 @@ pio device monitor -e offline_locker_full -b 115200
 
 ## เลือกโปรแกรม
 
-เปลี่ยนชื่อหลัง `-e` แล้ว upload ใหม่ ไม่ต้องแก้ `ENABLE_NETWORK` ค่า default คือ `offline_locker_full`; ใน `platformio.ini` ให้มี `default_envs` ที่ไม่ใช่ comment เพียงบรรทัดเดียว
+เปลี่ยนชื่อหลัง `-e` แล้ว upload ใหม่ ไม่ต้องแก้ `ENABLE_NETWORK` ค่า default ปัจจุบันคือ `locker_full`; ใน `platformio.ini` ให้มี `default_envs` ที่ไม่ใช่ comment เพียงบรรทัดเดียว
 
 | Environment | การทำงาน |
 | --- | --- |
@@ -35,7 +35,7 @@ pio device monitor -e offline_locker_full -b 115200
 | `offline_locker_full` | Sensor + local alerts + Serial commands; ไม่มี Wi-Fi/MQTT |
 | `locker_full` | Firmware รวมพร้อม Wi-Fi/MQTT |
 
-บอร์ดที่ยังไม่เคยตรวจให้เริ่ม `board_test` โดยถอดอุปกรณ์ภายนอก ส่วน online ให้ตั้ง local credentials และ broker ตาม [คู่มือทดสอบ](docs/TESTING.md#3-เชื่อม-esp32-ผ่าน-lan)
+บอร์ดที่ยังไม่เคยตรวจให้เริ่ม `board_test` โดยถอดอุปกรณ์ภายนอก ส่วน online ให้ตั้ง local credentials และ broker ตาม [คู่มือทดสอบ](docs/TESTING.md#3-manual-lan-deployment)
 
 ## การต่อสายและ actuator
 
@@ -58,17 +58,17 @@ Relay ใช้ **HIGH = active, LOW = idle** ตาม test เดิมที�
 | Serial | การทำงาน |
 | --- | --- |
 | `b` | Buzzer 2 kHz นาน 250 ms |
-| `s` | **Solenoid HOLD จนสั่ง x**; ใช้เฉพาะคอยล์ continuous-duty |
+| `s` | Solenoid pulse 500 ms แล้วหยุดเอง |
 | `x` | ยกเลิก pending/active actuator เมื่อประมวลผล |
 | `h` | แสดงคำสั่ง |
 
-Serial `s` ซ้ำไม่ต่อเวลา/เข้าคิวเพิ่ม; หลังปิดพัก 5 s ก่อนเปิดใหม่ ระหว่าง hold จะพัก MQTT จึงหยุดผ่าน MQTT ไม่ได้ ส่วน MQTT `unlock` เป็น pulse 500 ms มี cooldown 5 s ไม่มีการ unlock อัตโนมัติจาก alert/startup/reconnect และไม่มี sensor ยืนยันตำแหน่งกลอน
+Serial `s` และ MQTT `unlock` ใช้ pulse 500 ms แล้วพัก 5 s คำสั่งซ้ำไม่ต่อเวลา/เข้าคิวเพิ่ม; `x` หยุดเมื่อประมวลผล ระหว่าง timed output จะพัก MQTT จึงไม่ใช่ remote emergency stop ไม่มีการ unlock อัตโนมัติจาก alert/startup/reconnect และไม่มี sensor ยืนยันตำแหน่งกลอน
 
 ## Sensor และ local alerts
 
 Sampling แยกจาก reporting: MPU 20 ms, HX711 100 ms เมื่อ ready, DS18B20 1000 ms แบบ async; Serial/MQTT sensor report ทุก 1000 ms ทุก interval เป็น best-effort ตั้งค่าใน `config.h`; acquisition อยู่ [sensors.h](include/sensors.h), detection อยู่ [alert_manager.h](include/alert_manager.h)
 
-HX711 ใช้ `(raw - 8823) / 5762.6623` counts/kg ผ่าน library เพียงครั้งเดียว ไม่มี auto-tare และไม่ตัดค่าติดลบ Calibration ยังเป็น **เบื้องต้น**: empty 16 samples เฉลี่ย 8823.0625, loaded 14 samples เฉลี่ย 11358.5714 อ้างอิงขวดเต็ม 420 ml ที่ประมาณ 0.440 kg ไม่ใช่มวลชั่งยืนยัน ใช้หนึ่ง sample ต่อรอบ; ตรวจซ้ำด้วยมวลที่รู้จริงหลายจุดก่อนอ้างความแม่นยำ
+HX711 ใช้ `(raw - 8823) / 5762.6623` counts/kg ผ่าน library เพียงครั้งเดียว ไม่มี auto-tare; ค่านอกช่วง 0–10 kg รวมค่าติดลบเป็น invalid และงดส่ง ไม่แทนด้วยศูนย์หรือ clamp Calibration ยังเป็น **เบื้องต้น**: empty 16 samples เฉลี่ย 8823.0625, loaded 14 samples เฉลี่ย 11358.5714 อ้างอิงขวดเต็ม 420 ml ที่ประมาณ 0.440 kg ไม่ใช่มวลชั่งยืนยัน ใช้หนึ่ง sample ต่อรอบ; ตรวจซ้ำด้วยมวลที่รู้จริงหลายจุดก่อนอ้างความแม่นยำ
 
 Tamper ใช้ `dynamic = accel - gravity` โดย gravity low-pass `alpha = exp(-dt/250 ms)`; วางนิ่งอย่างน้อย 2 s / 50 samples เพื่อเก็บ baseline ไม่สมมติว่าค่าแรงโน้มถ่วงต้องเป็น 9.81
 
@@ -88,6 +88,8 @@ Tamper ใช้ `dynamic = accel - gravity` โดย gravity low-pass `alpha =
 Tamper buzzer ดังตลอด ACTIVE/RECOVERY จน clear หรือ mute ด้วย `x`/MQTT `off`; mute ไม่ล้าง incident และไม่ดังกลับในเหตุเดิม Manual buzzer มี priority; alert อื่นใช้ beep 1 s/cooldown 10 s แยกจากการ publish event น้ำหนักต้องเปิด feature และ arm ด้วย fresh reference ผ่าน `armWeightMonitoring()` ก่อนตรวจ; authorized unlock จะ disarm และ lock ไม่ rearm เอง ไม่อนุมานว่าตู้มีของหรือล็อกอยู่
 
 Serial แสดง Motion Data/Window/Coverage/State และ max sampling gap; active log แสดง accel/gyro **peak ของ window ที่ trigger** พร้อม threshold ไม่ใช่ค่าขณะพิมพ์ ส่วน clear แสดง state/time เปิด diagnostics ชั่วคราวได้ด้วย `MOTION_SAMPLE_DIAGNOSTICS` / `ACTUATOR_DIAGNOSTICS` (default 0)
+
+MQTT ใช้ [Shared MQTT Contract](../SHARED_MQTT_CONTRACT.md): full status มี `shared-v1`, alert มี canonical name/source/severity และ timed beep ต้องส่ง `duration_ms` ส่วน Serial event names คงเดิม ดู [integration notes](docs/MQTT_CONTRACT.md)
 
 ## ข้อจำกัดเวลาและการตรวจจริง
 

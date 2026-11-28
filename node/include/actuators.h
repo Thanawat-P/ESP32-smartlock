@@ -6,7 +6,6 @@
 
 inline bool solenoidPending = false;
 inline bool solenoidActive = false;
-inline bool solenoidHold = false; // Explicit Serial test only; requires a continuous-duty coil.
 inline bool solenoidHasStopped = false;
 inline uint32_t solenoidStartedAt = 0;
 inline uint32_t solenoidStoppedAt = 0;
@@ -14,7 +13,12 @@ inline uint32_t unlockRequestSequence = 0; // Intent observer; not physical lock
 inline bool buzzerPending = false;
 inline bool buzzerTimed = false;
 inline uint32_t buzzerStartedAt = 0;
-enum class BuzzerOwner { None, ManualPulse, ManualContinuous, Alert, TamperContinuous };
+enum class BuzzerOwner { None, ManualPulse, ManualContinuous, RemotePulse, Alert, TamperContinuous };
+struct RemoteBeepState {
+    bool started = false, finished = false, completed = false;
+    uint32_t startedAt = 0, stoppedAt = 0;
+};
+inline RemoteBeepState remoteBeep;
 inline bool tamperSoundIncident = false;
 inline BuzzerOwner buzzerOwner = BuzzerOwner::None;
 inline uint32_t buzzerDurationMs = BUZZER_TEST_MS;
@@ -34,12 +38,12 @@ inline bool timedActuatorBusy() {
 
 inline void initActuators() {
     solenoidPending = solenoidActive = solenoidHasStopped = false;
-    solenoidHold = false;
     unlockRequestSequence = 0;
     buzzerPending = buzzerTimed = false;
     buzzerOwner = BuzzerOwner::None;
     tamperSoundIncident = false;
     buzzerToneOn = alertSoundRequested = false;
+    remoteBeep = {};
 #if ENABLE_ACTUATORS
     digitalWrite(SOLENOID_PIN, SOLENOID_INACTIVE_LEVEL);
     pinMode(SOLENOID_PIN, OUTPUT);
@@ -64,7 +68,6 @@ inline bool unlockLocker() {
         return false; // Never renew an active deadline or queue a second pulse.
     }
     solenoidPending = true;
-    solenoidHold = false; // MQTT/default unlock always retains its bounded pulse.
     ++unlockRequestSequence;
     actuatorDiagnostic("solenoid queued");
     return true;
@@ -74,16 +77,8 @@ inline bool unlockLocker() {
 #endif
 }
 
-inline bool holdSolenoid() {
-    if (!unlockLocker()) return false; // Preserve gates, cooldown and access intent.
-    solenoidHold = true;
-    Serial.println("Solenoid HOLD queued: x to stop; continuous-duty coil required");
-    return true;
-}
-
 inline void lockLocker() {
     solenoidPending = false;
-    solenoidHold = false;
 #if ENABLE_ACTUATORS
     digitalWrite(SOLENOID_PIN, SOLENOID_INACTIVE_LEVEL);
 #endif
@@ -94,7 +89,29 @@ inline void lockLocker() {
     solenoidActive = false;
 }
 
+inline void finishRemoteBeep(bool completed) {
+    if (buzzerOwner != BuzzerOwner::RemotePulse || remoteBeep.finished) return;
+    remoteBeep.finished = true;
+    remoteBeep.completed = completed;
+    remoteBeep.stoppedAt = millis();
+}
+
+inline bool requestRemoteBeep(uint32_t duration) {
+#if ENABLE_BUZZER
+    if (duration < BUZZER_REMOTE_MIN_MS || duration > BUZZER_REMOTE_MAX_MS ||
+        tamperSoundIncident || buzzerOwner != BuzzerOwner::None || buzzerPending || buzzerTimed) return false;
+    remoteBeep = {};
+    buzzerOwner = BuzzerOwner::RemotePulse;
+    buzzerDurationMs = duration;
+    buzzerPending = true; // GPIO starts only after the network callback returns.
+    return true;
+#else
+    return false;
+#endif
+}
+
 inline void buzzerOn() {
+    finishRemoteBeep(false);
     buzzerPending = buzzerTimed = false; // MQTT on remains continuous until off.
     buzzerOwner = BuzzerOwner::ManualContinuous;
     buzzerToneOn = true;
@@ -104,6 +121,7 @@ inline void buzzerOn() {
 }
 
 inline void buzzerOff() {
+    finishRemoteBeep(false);
     buzzerPending = buzzerTimed = false;
     buzzerOwner = BuzzerOwner::None;
     buzzerToneOn = false;
@@ -116,7 +134,8 @@ inline void testBuzzer() {
 #if ENABLE_BUZZER
     // Explicit manual commands preempt alert sound; auto alerts never preempt manual.
     if (buzzerOwner == BuzzerOwner::ManualPulse && (buzzerPending || buzzerTimed)) return;
-    if (buzzerOwner == BuzzerOwner::Alert || buzzerOwner == BuzzerOwner::TamperContinuous) buzzerOff();
+    if (buzzerOwner == BuzzerOwner::Alert || buzzerOwner == BuzzerOwner::TamperContinuous ||
+        buzzerOwner == BuzzerOwner::RemotePulse) buzzerOff();
     buzzerOwner = BuzzerOwner::ManualPulse;
     buzzerDurationMs = BUZZER_TEST_MS;
     buzzerPending = true;
@@ -166,10 +185,10 @@ inline void stopActuators() {
 
 inline void updateActuators() {
     const uint32_t now = millis();
-    const bool solenoidExpired = solenoidActive && !solenoidHold && uint32_t(now - solenoidStartedAt) >= SOLENOID_PULSE_MS;
+    const bool solenoidExpired = solenoidActive && uint32_t(now - solenoidStartedAt) >= SOLENOID_PULSE_MS;
     const bool buzzerExpired = buzzerTimed && uint32_t(now - buzzerStartedAt) >= buzzerDurationMs;
     if (solenoidExpired) lockLocker();
-    if (buzzerExpired) buzzerOff();
+    if (buzzerExpired) { finishRemoteBeep(true); buzzerOff(); }
 #if ENABLE_ACTUATORS
     if (solenoidPending) {
         solenoidPending = false;
@@ -185,6 +204,10 @@ inline void updateActuators() {
         buzzerStartedAt = millis();
         buzzerTimed = true;
         buzzerToneOn = true;
+        if (buzzerOwner == BuzzerOwner::RemotePulse) {
+            remoteBeep.started = true;
+            remoteBeep.startedAt = buzzerStartedAt;
+        }
         ledcWriteTone(BUZZER_PWM_CHANNEL, BUZZER_FREQUENCY_HZ);
         actuatorDiagnostic("buzzer pulse on");
     }

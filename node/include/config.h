@@ -19,6 +19,7 @@
 #define MQTT_PASSWORD ""
 #endif
 #define MQTT_CLIENT_ID "ESP32_LOCKER_01"
+#define MQTT_CONTRACT_REVISION "shared-v1"
 #define LOCKER_ID "01"
 #define MQTT_KEEPALIVE_S 15
 #define MQTT_STATUS_MS 5000UL
@@ -145,6 +146,8 @@
 #define BUZZER_PWM_CHANNEL 0
 #define BUZZER_FREQUENCY_HZ 2000
 #define BUZZER_TEST_MS 250
+#define BUZZER_REMOTE_MIN_MS 100UL
+#define BUZZER_REMOTE_MAX_MS 1000UL
 
 // Retain the levels from the original relay test reported working by the user:
 // HIGH for a 500 ms pulse, LOW for idle. No lock-state feedback is available.

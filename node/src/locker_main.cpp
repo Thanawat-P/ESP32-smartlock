@@ -16,7 +16,7 @@
 unsigned long lastSensorPublish = 0;
 uint32_t lastAuthorizedUnlock = 0;
 
-// Serial diagnostics remain local; online builds also queue the proposed v1 MQTT event.
+// Serial diagnostics remain local; online builds queue the shared-v1 MQTT mapping.
 const char* dominantAxis(float x, float y, float z) {
     x = fabsf(x); y = fabsf(y); z = fabsf(z);
     if (x == 0 && y == 0 && z == 0) return "none";
@@ -81,7 +81,7 @@ void reportLocalAlert(const AlertEvent& event) {
 void printTestCommands() {
     Serial.println("Serial tests: type one letter, then Enter:");
     Serial.printf("  b = buzzer beep (%u ms)\n", static_cast<unsigned>(BUZZER_TEST_MS));
-    Serial.println("  s = solenoid HOLD until x (continuous-duty coil required)");
+    Serial.printf("  s = solenoid pulse (%u ms)\n", static_cast<unsigned>(SOLENOID_PULSE_MS));
     Serial.println("  x = buzzer off / relay inactive (if enabled)");
     Serial.println("  h = show this help");
 }
@@ -102,7 +102,7 @@ void handleTestCommands() {
                 switch (command) {
                     case 'b': testBuzzer(); break;
                     case 's':
-                        if (!holdSolenoid()) Serial.println("Hold ignored: solenoid active/pending, resting, or disabled");
+                        if (!unlockLocker()) Serial.println("Pulse ignored: solenoid active/pending, resting, or disabled");
                         break;
                     case 'x': stopActuators(); break;
                     case 'h': printTestCommands(); break;
@@ -159,7 +159,7 @@ void setup() {
 // Reporting consumes the latest valid cache; it never reads sensor hardware.
 void reportSensorData() {
     Serial.printf("\n--- Sensors: %lu ms ---\n", millis());
-    if (readingFresh(sensorData.weight, millis(), WEIGHT_MAX_AGE_MS)) {
+    if (readingUsable(sensorData.weight, millis(), WEIGHT_MAX_AGE_MS, validWeight)) {
         Serial.printf("HX711 Weight: %.3f kg\n", sensorData.weight.value);
 #if ENABLE_NETWORK
         publishWeight(sensorData.weight.value);
@@ -169,7 +169,7 @@ void reportSensorData() {
     } else Serial.println("HX711 unavailable/stale");
     updateActuators();
 
-    if (readingFresh(sensorData.motion, millis(), MOTION_MAX_AGE_MS)) {
+    if (readingUsable(sensorData.motion, millis(), MOTION_MAX_AGE_MS, validMotion)) {
         const auto& m = sensorData.motion.value;
 #if ENABLE_NETWORK
         publishMotion(m);
@@ -179,7 +179,7 @@ void reportSensorData() {
 #endif
     } else Serial.println("MPU6050 unavailable/stale");
     updateActuators();
-    if (readingFresh(sensorData.temperature, millis(), TEMPERATURE_MAX_AGE_MS)) {
+    if (readingUsable(sensorData.temperature, millis(), TEMPERATURE_MAX_AGE_MS, validTemperature)) {
         Serial.printf("Temperature: %.2f C\n", sensorData.temperature.value);
 #if ENABLE_NETWORK
         publishTemperature(sensorData.temperature.value);
@@ -228,6 +228,7 @@ void loop() {
     updateActuators();
 
 #if ENABLE_NETWORK
+    checkMQTTSensorHealth(); // Observe acquisition/alert transitions before synchronous network calls.
     // No synchronous network library calls while a timed output is active.
     // MQTT requests queue pulses; updateActuators starts them after mqttLoop returns.
     if (!timedActuatorBusy()) {
@@ -239,7 +240,6 @@ void loop() {
 
 #if ENABLE_NETWORK
     serviceMQTTActuatorEvents();
-    checkMQTTSensorHealth();
 #endif
     // Reporting cadence is independent of acquisition/alert evaluation.
     uint32_t now = millis();

@@ -156,17 +156,17 @@ int main(){
  for(int i=0;i<50;i++){loop();clockMs+=9;}
  assert(weightReads>=4&&motionReads>=20&&tempReads>=1);assert(solenoidActive);
  loop();assert(!solenoidActive&&!buzzerTimed);
- // Serial s holds past the pulse deadline, without entering blocking network calls.
- clean();send("s\n");updateActuators();assert(solenoidActive&&solenoidHold);
+ // Serial s is the same bounded pulse; repeats cannot extend it.
+ clean();send("s\n");updateActuators();assert(solenoidActive);
  int beforeWeight=weightReads,beforeMotion=motionReads;
- clockMs=10000;loop();assert(solenoidActive&&solenoidHold);
+ clockMs=100;send("s\n");loop();assert(solenoidActive&&solenoidStartedAt==0);
  assert(weightReads>beforeWeight&&motionReads>beforeMotion);
- assert(!unlockLocker()); // MQTT pulse cannot convert or extend a manual hold.
- send("x\n");assert(!solenoidActive&&!solenoidPending&&!solenoidHold);
- updateActuators();assert(!solenoidActive);assert(!holdSolenoid()); // Rest interval retained.
- clockMs+=SOLENOID_REST_MS;assert(holdSolenoid());
- send("x\n");updateActuators();assert(!solenoidActive&&!solenoidHold); // Pending hold also cancels.
- initActuators();assert(!solenoidActive&&!solenoidHold); // Reset never resumes hold.
+ clockMs=499;updateActuators();assert(solenoidActive);
+ clockMs=500;updateActuators();assert(!solenoidActive);
+ send("s\n");assert(!solenoidPending); // Rest interval retained.
+ clockMs=5500;send("s\n");assert(solenoidPending);
+ send("x\n");updateActuators();assert(!solenoidActive&&!solenoidPending);
+ initActuators();assert(!solenoidActive); // Reset never resumes a pulse.
  // Actuator functions never called delay; loop yields only one millisecond.
  for(auto&e:events)if(e.type=="delay")assert(e.pin==1);
 #if ENABLE_NETWORK

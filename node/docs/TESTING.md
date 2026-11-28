@@ -1,10 +1,10 @@
-# คู่มือทดสอบ Smart Locker
+# ทดสอบและ deploy shared-v1
 
-รันจาก `smart-locker/node/` ใช้ `pio` และการต่อสายตาม [README](../README.md); MQTT schemas อยู่ [contract](MQTT_CONTRACT.md) คำสั่ง upload/actuator ด้านล่างให้ผู้ใช้รันเอง
+Protocol อยู่ที่ [Shared MQTT Contract](../../SHARED_MQTT_CONTRACT.md) เพียงฉบับเดียว ใช้ GPIO/PlatformIO commands ตาม [README](../README.md) และดูผลรอบนี้ใน [alignment report](MQTT_ALIGNMENT_REPORT.md) คำสั่ง upload/actuator ด้านล่างให้ผู้ใช้รันเอง ไม่มีการทดสอบฮาร์ดแวร์อัตโนมัติ
 
 ## 1. Automated checks
 
-ต้องมี Python 3, clang++ และ PlatformIO Build ก่อนเพื่อให้ host tests พบ ArduinoJson:
+ต้องมี Python 3, clang++ และ PlatformIO (`pio` หรือ `~/.platformio/penv/bin/pio`) Build ก่อนให้ host tests พบ ArduinoJson:
 
 ```sh
 pio run -e board_test -e hx711_test -e mpu6050_test -e ky001_test -e buzzer_test -e solenoid_test -e offline_locker_full -e locker_full
@@ -16,103 +16,56 @@ python3 test/verify_mqtt_tool.py
 python3 test/verify_broker.py
 ```
 
-| Test | ตรวจอะไร / อุปกรณ์ที่ใช้ |
+| Test | ขอบเขต |
 | --- | --- |
-| `verify_nonblocking.py` | Production actuator/main + mocked clock/GPIO/network: timing, stop, hold, cooldown, rollover, sensor sampling |
-| `verify_sensor_sampling.py` | Production acquisition + mocked buses: readiness, SI units, I²C fault, async temperature |
-| `verify_alerts.py` | Production detection: stationary/impact/shake/window coverage/recovery/invalid data, temperature hysteresis, armed weight, optional tilt, buzzer priority และไม่ auto-unlock |
-| `verify_mqtt.py` | Production MQTT + mocks: serialization, typed command, expiry/session/dedup, ACK, reconnect, outbox/failure/health |
-| `verify_mqtt_tool.py` | Test-tool validation และ actuator opt-in guard; ไม่เปิด socket |
-| `verify_broker.py` | Mosquitto จริงบน temporary loopback port: auth/ACL, pub/sub, retain, LWT, restart; ไม่เชื่อม ESP32 |
+| nonblocking | Production main/actuators กับ mocked clock/GPIO/network: pulse, stop, cooldown, rollover, sampling |
+| sensor_sampling | Production acquisition ต่อถึง telemetry/status/health: invalid/negative/zero/over-range/stale, ranges, SI units, async DS18B20 |
+| alerts | Detector เดิม: baseline, impact/shake, coverage/recovery, temperature hysteresis, armed weight, optional tilt, sound priority |
+| mqtt | Production serializers/parser: canonical schema, revision, ACK, timed beep/owner/cancel, session/dedup/TTL, outbox/packet bounds; เทียบ golden JSON |
+| mqtt_tool | Production validator และ CLI กับ fake transport: passive default, opt-in, revision/retain gate, 2 s anchor, 7 s wait, 6 s terminal timeout |
+| broker | Mosquitto จริงบน temporary loopback port: auth/ACL node01/gateway, pub/sub, retain/LWT/restart; ไม่เชื่อม ESP32 |
 
-ผลล่าสุด **2026-11-28**: build ทั้ง 8 environments และ tests ทั้งหมดข้างต้นผ่านบนเครื่องพัฒนา รวม broker Mosquitto 2.1.2 แต่ **ESP32/Pi/end-to-end สำหรับ Phase 3 ยังไม่ได้ทดสอบ** Mock tests ไม่รับรอง physical timing/detection accuracy และ broker tests ไม่ยืนยัน firmware-to-broker delivery
+[Golden payloads](../test/fixtures/shared_v1_payloads.json) เป็น synthetic output ของ production C++ ไม่ใช้ live credentials/session IDs ถ้าตั้งใจเปลี่ยน serializer ให้ตรวจ contract ก่อน regenerate ด้วย `python3 test/verify_mqtt.py --update-fixtures`; default test เปรียบเทียบไฟล์เดิม ไม่เขียนทับ
 
-## 2. Broker health check บน Mac
+## 2. Broker บน Mac แบบ isolated
 
-ตรวจ dependency ด้วย `command -v mosquitto mosquitto_pub mosquitto_sub mosquitto_passwd` หากยังไม่ติดตั้งใช้ `brew install mosquitto`; Apple Silicon อาจต้องเพิ่ม `/opt/homebrew/bin:/opt/homebrew/sbin` เข้า PATH ไม่ต้องเปิด system service
+ตรวจ `command -v mosquitto mosquitto_pub mosquitto_sub mosquitto_passwd` ถ้ายังไม่มีใช้ `brew install mosquitto` (ผู้ใช้ติดตั้งเอง) Apple Silicon อาจต้องเพิ่ม `/opt/homebrew/bin:/opt/homebrew/sbin` เข้า PATH ไม่ต้องเปิด system service
 
 ```sh
 python3 tools/mqtt/start_broker.py --port 18884
 python3 scripts/mqtt_test.py --broker 127.0.0.1 --port 18884 --self-test
-```
-
-ควรได้ BROKER PASS ใช้เฉพาะ `locker/01/test/<random>/...` และล้าง retained test messages ไม่สั่ง actuator Listener นี้ anonymous เฉพาะ loopback; ESP32 เข้าไม่ได้ หากต้องการลอง CLI ให้เปิด subscriber อีก terminal แล้ว publish:
-
-```sh
-mosquitto_sub -h 127.0.0.1 -p 18884 -t 'locker/01/#' -v
-mosquitto_pub -h 127.0.0.1 -p 18884 -t locker/01/test/manual -m '{"ok":true}'
-```
-
-ก่อนเปิด LAN broker ให้หยุด instance นี้:
-
-```sh
 python3 tools/mqtt/start_broker.py --stop
 ```
 
-Script ใช้ `.local/mqtt/` ที่ Git ignore, ตรวจ PID/config ก่อนหยุด และไม่แก้ system services หาก startup ไม่ผ่านดู `broker.log`/port conflict อย่า kill broker อื่น
+Health check ใช้ `gateway/01/test/<random>/...` ตรวจ pub/sub/retain/LWT แล้วล้าง test retained messages ไม่ส่ง locker commands Default listener anonymous เฉพาะ loopback; ESP32 เข้าไม่ได้ Config/log/PID อยู่ `.local/mqtt/` ที่ Git ignore Script หยุดเฉพาะ broker ที่เปิดด้วย config นี้ หาก startup ล้มเหลวดู log/port conflict ไม่ kill service อื่น
 
-## 3. เชื่อม ESP32 ผ่าน LAN
+## 3. Manual LAN deployment
 
-ใช้ trusted LAN เดียวกันและ Wi-Fi 2.4 GHz ตรวจ interface ด้วย `route -n get default`; ตัวอย่างใช้ `en0` ถ้าต่างให้เปลี่ยน อนุญาต incoming Mosquitto ใน macOS firewall ตามจำเป็น ตรวจ guest/AP isolation; ไม่ปิด firewall ทั้งเครื่องหรือ forward port ออก Internet
+เริ่มโดย **ถอด actuator loads และหยุด simulator** ใช้หนึ่ง node เท่านั้น Broker ต้องตั้ง auth/ACL ตาม contract; [acl.example](../tools/mqtt/acl.example) ใช้ node01/gateway ตรงกับ Pi แยก credentials ของสองบัญชี ใช้ trusted LAN ไม่มี public port forwarding
 
-ตั้ง IP และ password file แบบ interactive โดยไม่ทับรายชื่อ users เดิม:
+Mac test broker: ตรวจ interface ด้วย `route -n get default`; ตัวอย่างใช้ en0 ให้เปลี่ยนตามจริง ทั้งสองอุปกรณ์ต้องอยู่ LAN เดียวกัน ESP32 ใช้ Wi-Fi 2.4 GHz ตรวจ firewall และ guest/AP isolation ตามจำเป็น:
 
 ```sh
 export LOCKER_BROKER_IP="$(ipconfig getifaddr en0)"
 mkdir -p .local/mqtt
 chmod 700 .local/mqtt
 if [ -f .local/mqtt/passwords ]; then
-  mosquitto_passwd .local/mqtt/passwords locker01
+  mosquitto_passwd .local/mqtt/passwords node01
 else
-  mosquitto_passwd -c .local/mqtt/passwords locker01
+  mosquitto_passwd -c .local/mqtt/passwords node01
 fi
-mosquitto_passwd .local/mqtt/passwords test_gateway
+mosquitto_passwd .local/mqtt/passwords gateway
 chmod 600 .local/mqtt/passwords
 python3 tools/mqtt/start_broker.py --bind "$LOCKER_BROKER_IP" --port 1883 --password-file .local/mqtt/passwords --acl-file tools/mqtt/acl.example
-```
-
-`locker01` อ่าน command/เขียน telemetry; `test_gateway` อ่าน topics ของตู้/เขียน command/test ตาม [ACL](../tools/mqtt/acl.example) ถ้า port 1883 ถูกใช้ เปลี่ยนทุก client/firmware ให้ตรงกัน Script บังคับ password เมื่อเปิด LAN; traffic ยังไม่มี TLS
-
-ตั้ง test-tool auth ใน zsh terminal ที่จะใช้ (รหัสผ่านไม่อยู่ใน CLI/history):
-
-```sh
-export MQTT_TEST_USERNAME=test_gateway
+export MQTT_TEST_USERNAME=gateway
 read -s 'MQTT_TEST_PASSWORD?MQTT password: '
 export MQTT_TEST_PASSWORD
 python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --self-test
 ```
 
-หากเปิด terminal ใหม่ต้องตั้ง IP/auth อีกครั้ง คัดลอก [secrets.example.h](../include/secrets.example.h) เป็น `include/secrets.h` **เฉพาะเมื่อยังไม่มี** แล้วตั้ง `WIFI_SSID/WIFI_PASSWORD`, `MQTT_BROKER` เป็น LAN IP ที่หาได้, `MQTT_PORT=1883`, username `locker01` และรหัสผ่านตรง broker ห้ามใช้ localhost ของ ESP32 หรือ commit credentials/firmware ที่ฝัง credentials
+ใช้ `-c` เฉพาะสร้าง password file ครั้งแรกเพื่อไม่ทับ users เดิม ใน terminal ใหม่ต้องตั้ง IP/auth อีกครั้ง ถ้า port 1883 ถูกใช้ เปลี่ยนทุก client ให้ตรงกัน MQTT ยังไม่เข้ารหัส
 
-```sh
-git check-ignore include/secrets.h include/secret.h .local/mqtt/passwords
-pio run -e locker_full -t upload
-pio device monitor -e locker_full -b 115200
-```
-
-ปิด monitor ก่อน upload; ต้องใส่ `-e locker_full` เพราะ default เป็น offline คาดว่า Serial แสดง System Ready → WiFi connected/IP → MQTT connected โดยไม่ unlock เอง ใช้อีก terminal ตรวจข้อมูลสด:
-
-```sh
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --duration 30
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --invalid-tests --duration 30
-```
-
-Monitor ตรวจ JSON/required field types และแสดง INVALID แต่ไม่ได้รับรองค่าจาก sensor ตัว invalid tests ส่งเฉพาะ malformed/unknown commands ควรได้ rejected และไม่สั่ง GPIO27
-
-## 4. สั่ง actuator แบบ opt-in
-
-คำสั่งต่อไปนี้ **สั่งฮาร์ดแวร์จริง** เริ่มตรวจ GPIO โดยถอดโหลด solenoid ก่อน เมื่อ power/driver/polarity ถูกต้องจึงต่อโหลดและเตรียมวิธีตัดไฟเอง Tool รอ fresh non-retained status แล้วสร้าง ID/session/TTL และส่ง `retain=false`:
-
-```sh
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action unlock --allow-actuators --duration 15
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action lock --allow-actuators --duration 15
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action buzzer --state on --allow-actuators --duration 15
-python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action buzzer --state off --allow-actuators --duration 15
-```
-
-Unlock ควรมี accepted → started → completed; lock/buzzer accepted → completed ทุก ACK `physical_confirmed=false` วัด GPIO27 ด้วย logic analyzer เพื่อตรวจ pulse/cooldown ไม่ใช้ arrival time ของ ACK แทน GPIO และอย่า retry unlock อัตโนมัติเพราะ ACK หาย
-
-ล้าง retained command เก่าด้วย payload ว่างโดยใช้ auth env เดิม:
+ก่อนเปิดโหลดให้ broker operator ล้าง retained command เก่าและตรวจว่าไม่มี publisher/simulator ส่งกลับมาใหม่ ตัวอย่างใช้ env ข้างบน ส่งเฉพาะ payload ว่าง:
 
 ```sh
 python3 - <<'PY'
@@ -125,45 +78,60 @@ c.close()
 PY
 ```
 
-Empty payload อาจได้ rejected invalid_json ตามปกติ ห้ามใช้ retained unlock ทดสอบบนตู้จริง เพราะ callback แยก retain flag ไม่ได้ รายละเอียด replay/delivery limitations อยู่ใน contract
+Empty command อาจได้ invalid_json ตามปกติ ห้ามทดสอบด้วย retained unlock เพราะ PubSubClient callback แยก retain flag ไม่ได้
 
-## 5. Hardware acceptance checklist
+ตั้ง ignored `include/secrets.h` ในเครื่องเอง: `WIFI_SSID/WIFI_PASSWORD`, `MQTT_BROKER` เป็น Pi/Mac LAN IP ที่เข้าถึงได้ (ไม่ใช่ localhost), `MQTT_PORT=1883`, `MQTT_USERNAME="node01"`, `MQTT_PASSWORD` ให้ตรง broker หากยังไม่มีจึงคัดลอก [template](../include/secrets.example.h) ห้ามทับไฟล์เดิมหรือ commit credentials/binary ที่ฝัง credentials
 
-ทดสอบ offline ก่อนตามคำสั่งใน README แล้วตรวจ online ซ้ำ บันทึก Serial/MQTT, uptime, max sampling gap และ GPIO26/27 traces **รายการนี้ยังไม่ได้ยืนยันบนฮาร์ดแวร์สำหรับ Phase 3**
+ปิด Serial Monitor ก่อน upload และระบุ environment ชัดเจน:
 
-| กรณี | วิธีตรวจ / ผลที่คาด |
-| --- | --- |
-| Stationary | ยึด MPU ให้แน่น วางนิ่งจน baseline ready แล้วรอ coverage ครบ window; ไม่เกิด false alert/unlock |
-| Impact/brief movement | ขยับเบา ๆ ครั้งเดียว <500 ms แล้วรอ ≥3 s; ไม่เริ่ม sustained shake ห้ามกระแทก load cell/วงจร |
-| Sustained shake | ขยับไปกลับ 2–3 s แบบเน้น translation, rotation แล้วผสม; ตรวจค่าจริงเกินเกณฑ์ใน README และ coverage 4/4 ก่อนคาดหวัง active |
-| Incident/recovery | เขย่าต่อ >10 s ได้ active ครั้งเดียว; หยุดสั้นแล้วขยับไม่ clear; หยุดผ่าน recovery แล้วได้ clear ครั้งเดียว รอ 3 s แล้วเริ่มเหตุใหม่ |
-| Buzzer/stop | ดังตลอด ACTIVE/RECOVERY; x mute แล้วไม่ดังซ้ำในเหตุเดิม; ตรวจ manual priority และ cooldown ของ alert อื่น ไม่มี GPIO27 active อัตโนมัติ |
-| Actuator/reset | Serial b/s/x/h ตาม README; hold จน x และไม่กลับมาเปิดหลัง reset; คำสั่ง MQTT ซ้ำไม่ต่อ pulse/ข้าม cooldown |
-| HX711 | ว่างใกล้ศูนย์, ขวดอ้างอิงใกล้ 0.440 kg, เอาออกกลับใกล้ศูนย์; reboot ขณะมีขวดแล้วไม่ tare หาย ตรวจหลายมวลที่ชั่งจริงก่อนรับรองความแม่นยำ |
-| Temperature/weight | ตรวจ confirm/hysteresis ตาม README ด้วยการให้ความร้อนที่ปลอดภัย; weight ปิดและ disarm โดย default ไม่ auto-arm หลัง lock |
-| Sensor failure | ปิดไฟก่อนถอด sensor แล้ว boot; ไม่เกิด alert จากข้อมูล invalid หรือส่งแทนด้วยศูนย์ หลัง grace มี sensor_failure; ต่อกลับอาจต้อง reset ไม่รับรอง hotplug |
-| Wi-Fi/broker unavailable | Boot โดยไม่มี network แล้วตัดระหว่างใช้งาน; local processing ยังเดินตามข้อจำกัด library, retry ไม่ถี่; broker restart แล้วได้ subscription/session ใหม่ ไม่มี auto-unlock |
-| Command safety | ใช้ fixture ไม่มีโหลดตรวจ malformed, wrong session, expired, duplicate และ cooldown; ต้องไม่เริ่ม/ต่อ pulse และไม่สร้าง ID ใหม่เพื่อหลบ dedup |
-| Network loss ระหว่าง pulse | ตัด broker/network ขณะ active; ตรวจ pulse ตัดตาม loop และไม่เข้า network I/O ก่อนปิด; ACK อาจล่าช้าหรือหาย Serial x ไม่ใช่ hardware emergency stop |
-| Offline event history | หยุด broker ทำ incident ให้ active แล้ว clear; เปิด broker: status NORMAL มาก่อน history active/clear; queue overflow อาจเสีย history และนับ drops |
-| Power/USB | ตรวจ relay idle ระหว่าง reset, flyback/power/idle bias และไม่มี USB disconnect จากไฟตก |
-
-ห้าม short/live-unplug buses เพื่อจำลอง fault ใช้ fixture ที่เหมาะสมหรือ startup disconnect สำหรับ recovery ที่ข้อมูลขาดต้องไม่ถือเป็น normal และต้อง rebuild coverage ดู `Motion Data/Window/Coverage/State` และ max gap; เปิด diagnostics ใน config ชั่วคราวแล้วคืนค่าเดิม การพิมพ์เองเพิ่ม latency ได้
-
-## 6. ย้าย broker ไป Raspberry Pi
-
-ผู้ดูแล Pi ทำเองหลังตกลง contract/ACL/identity กับทีม:
-
-1. ติดตั้ง `sudo apt update` และ `sudo apt install mosquitto mosquitto-clients`; หา private IP ด้วย `hostname -I` และทำ DHCP reservation หากต้องการ IP คงที่
-2. สร้าง password file ใหม่ด้วย `mosquitto_passwd` interactive และ ACL ตาม role ตรวจ version ก่อนย้าย hash เพราะ Mac รุ่นใหม่อาจใช้ hash ที่ Pi รุ่นเก่าอ่านไม่ได้
-3. เพิ่ม listener ด้านล่าง ให้ service อ่าน password/ACL ได้ และตรวจ listener เดิมก่อน restart ไม่เปิด anonymous/public listener
-
-```conf
-listener 1883 PI_PRIVATE_IP
-allow_anonymous false
-password_file /etc/mosquitto/locker.passwords
-acl_file /etc/mosquitto/locker.acl
-persistence false
+```sh
+git check-ignore include/secrets.h include/secret.h .local/mqtt/passwords
+pio device list
+pio run -e locker_full -t upload
+pio device monitor -e locker_full -b 115200
 ```
 
-4. ทดสอบ auth/pub-sub ก่อน actuator เปลี่ยนเฉพาะ broker host/port/auth ใน local secrets ของ node และ gateway/tool แล้ว build/upload `locker_full` เอง topic/calibration ไม่ต้องเปลี่ยน ตรวจ acceptance ชุดเดิมและ end-to-end กับทีมก่อนอ้างว่า integration ผ่าน
+คาดว่า System Ready → Wi-Fi IP → MQTT connected โดยไม่มี solenoid pulse เอง ใช้ terminal ที่ตั้ง IP/auth ไว้อ่านข้อมูลสดและตรวจ invalid commands:
+
+```sh
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --duration 30
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --invalid-tests --duration 30
+```
+
+Monitor ตรวจ JSON/ranges/revision แต่ไม่ได้รับรอง sensor connectivity การสั่งงานต้องรอ full live shared-v1 status ใหม่ภายใน 7 s ใช้ timestamp เดิมจาก status อายุ ≤2 s เป็น anchor ไม่ extrapolate/ใช้ Unix time ถ้าส่งแล้วไม่มี terminal ภายใน 6 s หรือ boot/session เปลี่ยน ให้ถือ outcome uncertain และไม่ retry อัตโนมัติ
+
+## 4. Actuator tests แบบ opt-in — ยังไม่ได้รัน
+
+เริ่มวัด GPIO26/27 โดยไม่มีโหลด หลังยืนยัน driver/polarity/power จึงต่ออุปกรณ์จริง เครื่องมือไม่สั่ง actuator ถ้าไม่ใส่ `--allow-actuators`:
+
+```sh
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action buzzer --state on --duration-ms 250 --allow-actuators --duration 15
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action unlock --allow-actuators --duration 15
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action lock --allow-actuators --duration 15
+python3 scripts/mqtt_test.py --broker "$LOCKER_BROKER_IP" --port 1883 --action buzzer --state off --allow-actuators --duration 15
+```
+
+Timed beep ต้องจบด้วย local timer ไม่อาศัย network OFF และต้องได้ completed หลังหมดเวลา; ถ้ามี tamper/owner อื่นให้ rejected `buzzer_busy` ไม่มีการแย่งเสียง คำสั่ง buzzer ON ที่ **ไม่ส่ง duration** ยังเป็น continuous ตาม explicit legacy semantics ไม่ใช่ admin beep
+
+Serial `b/s/x/h` ใช้ตาม README: **s เป็น bounded 500 ms pulse แล้ว** MQTT lock อาจรอจน pulse จบเพราะพัก network I/O จึงไม่ใช่ emergency stop ทุก ACK `physical_confirmed:false` Arrival time ของ ACK ไม่ใช่ GPIO transition
+
+## 5. Hardware และ Pi acceptance — NOT RUN สำหรับ shared-v1
+
+เทียบ C01–C14 ใน shared contract เก็บ Serial/MQTT, uptime, max sampling gap และ GPIO traces แยกจากผล mock/native:
+
+| กรณี | สิ่งที่ต้องตรวจจริง |
+| --- | --- |
+| Sensor validity/calibration | HX711 module ถอดออก และ load cell ถอดจาก HX711 แยกกรณี; ค่านอกช่วงไม่ publish/ไม่ fake zero; ว่าง/มวลที่ชั่งจริงหลายจุด/reboot ขณะมีของไม่ tare |
+| Near zero / stable load | ค่าติดลบเล็กน้อยถูก suppress ตาม contract; วัด noise ก่อนเสนอ deadband ห้ามเดาค่า/ตัดสินว่า readings ซ้ำคือ fault |
+| DS18B20 / MPU | ติดตั้ง/ช่วงค่าจริง, high temperature/vibration, invalid/stale flags; startup init ไม่ผ่านอาจต้อง reboot หลังต่อกลับ ไม่มี automatic re-init/rescan ใหม่ |
+| Local alerts offline | Baseline/coverage, impact สั้นไม่ active, sustained translation/rotation/ผสม active ครั้งเดียว; recovery/clear และ mute ตาม README ไม่มี automatic unlock |
+| Pulse / beep / reset | วัด deadline/cooldown ด้วย GPIO/โหลดจริง, x stop, ไม่มี indefinite s hold, reset idle; timed beepหมดเองเมื่อ network หาย; manual/tamper priority |
+| Network/replay | Broker restart: boot เดิม/session ใหม่ ไม่มี auto-actuation; power lossขณะ broker อยู่: retained LWT; stale/duplicate/expired/old-session rejection; ไม่ทดสอบ retained unlock กับโหลดจริง |
+| Offline history | ทำ active แล้ว clear ขณะ broker หยุด; reconnect มี current status ก่อน history, overflow 16 messages นับ drops; gateway ไม่ให้ history ทับ current state |
+| Pi end-to-end | Simulator หยุด, revision ผ่าน gate, deposit/retrieval/adminbeep, uncertain command เข้าระบบ recovery, validity/history/alertsและUIสอดคล้องกับGateway รุ่นใหม่ |
+
+HX711 library ใช้ DOUT เป็น INPUT และ ready คือ LOW จึงอาจอ่านขาลอยเป็น raw 0 (=ประมาณ −1.5310632 kg หลัง calibration) Predicateใหม่กันกรณีนี้ แต่ค่าที่บังเอิญอยู่ในช่วงยังไม่พิสูจน์การต่อจริง ยังไม่เปลี่ยน bias/pull-up: ต้องตรวจวงจรและโมดูลก่อน เพราะ module ขาดกับ bridge ขาดต่างกัน ไม่มี blanket stuck-value rejection
+
+ห้าม short/live-unplug buses เพื่อทำ fault injection ใช้ fixture ที่เหมาะสมหรือปิดไฟก่อนเปลี่ยนสาย ยังมี HX711 internal wait, synchronous I²C/OneWire/Serial/DNS/TCP และ MQTT timeout ต่อ byte; software timer ไม่ใช่ hard real-time ต้องมี hardware cutoff/driver ที่เหมาะสมหากต้องจำกัดพลังงานแม้ CPU ค้าง
+
+Pi migration ให้ผู้ดูแลติดตั้ง `sudo apt install mosquitto mosquitto-clients`, สร้าง private credentials/ACL ตาม contract และตรวจ listener/firewall เอง สร้าง password file ใหม่เมื่อ hash จาก Mac ไม่เข้ากับ Mosquitto รุ่นเก่า เปลี่ยนเฉพาะ local node broker host/port/auth แล้ว build/upload เอง ไม่แก้ GPIO/calibration หรือใช้ anonymous listener เพื่อข้าม auth Gateway owner ต้องส่งรุ่นที่รองรับ revision/envelope/ACK/canonical alerts และ updated simulator ก่อนทำ C14
