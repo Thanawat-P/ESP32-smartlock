@@ -81,7 +81,11 @@ void reportLocalAlert(const AlertEvent& event) {
 void printTestCommands() {
     Serial.println("Serial tests: type one letter, then Enter:");
     Serial.printf("  b = buzzer beep (%u ms)\n", static_cast<unsigned>(BUZZER_TEST_MS));
+#if SOLENOID_HOLD_MODE
+    Serial.println("  s = lock (HIGH hold); x or MQTT unlock = unlock (LOW/off)");
+#else
     Serial.printf("  s = solenoid pulse (%u ms)\n", static_cast<unsigned>(SOLENOID_PULSE_MS));
+#endif
     Serial.println("  x = buzzer off / relay inactive (if enabled)");
     Serial.println("  h = show this help");
 }
@@ -102,7 +106,11 @@ void handleTestCommands() {
                 switch (command) {
                     case 'b': testBuzzer(); break;
                     case 's':
-                        if (!unlockLocker()) Serial.println("Pulse ignored: solenoid active/pending, resting, or disabled");
+#if SOLENOID_HOLD_MODE
+                        if (!lockLocker()) Serial.println("Lock request ignored: active/pending, resting, or disabled");
+#else
+                        if (!unlockLocker()) Serial.println("Solenoid request ignored: active/pending, resting, or disabled");
+#endif
                         break;
                     case 'x': stopActuators(); break;
                     case 'h': printTestCommands(); break;
@@ -212,7 +220,7 @@ void loop() {
     serviceMQTTActuatorEvents();
 #endif
     pollSensors(updateActuators);
-    const bool authorizedAccess = solenoidPending || solenoidActive ||
+    const bool authorizedAccess = (!SOLENOID_HOLD_MODE && (solenoidPending || solenoidActive)) ||
                                   unlockRequestSequence != lastAuthorizedUnlock;
     lastAuthorizedUnlock = unlockRequestSequence;
     alertManager.update(sensorData, millis(), authorizedAccess);

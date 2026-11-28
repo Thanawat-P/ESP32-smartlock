@@ -133,13 +133,13 @@
 #define ACTUATOR_DIAGNOSTICS 0
 #endif
 
-// Preliminary HX711 calibration: 16 empty / 14 loaded samples.
-// Empty mean 8823.0625; loaded mean 11358.5714; reference ~0.440 kg
+// Preliminary HX711 recalibration: user-supplied empty offset 9247 counts.
+// Loaded mean 11671.1333: last 30 samples (845-874) of the new log; ~0.440 kg
 // (estimated full 420 ml bottle, not a certified/measured reference mass).
 // Factor is signed raw counts/kg; replace after calibration with known masses.
 #define HX711_CALIBRATED 1
-#define HX711_ZERO_OFFSET 8823L
-#define HX711_CALIBRATION_FACTOR 5762.6623f
+#define HX711_ZERO_OFFSET 9247L
+#define HX711_CALIBRATION_FACTOR 5509.3939f
 
 // User reports the original solenoid_test now operates the relay/solenoid.
 // Enable commands only; initialization does not pulse the solenoid.
@@ -158,6 +158,12 @@
 #define SOLENOID_ACTIVE_LEVEL HIGH
 #define SOLENOID_INACTIVE_LEVEL LOW
 #define SOLENOID_PULSE_MS 500
+// User verified: HIGH extends/locks, LOW retracts/unlocks in hold installation.
+// Compatibility environment opts into HIGH lock hold until unlock/x/reset.
+// Requires a continuous-duty solenoid; no physical position feedback or cutoff.
+#ifndef SOLENOID_HOLD_MODE
+#define SOLENOID_HOLD_MODE 0
+#endif
 // Minimum inactive interval, matching the standalone relay test.
 #define SOLENOID_REST_MS 5000UL
 #define SOLENOID_POLARITY_VERIFIED 1

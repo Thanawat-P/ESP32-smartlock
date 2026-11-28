@@ -6,6 +6,7 @@
 
 inline bool solenoidPending = false;
 inline bool solenoidActive = false;
+inline bool solenoidRemoteHold = false;
 inline bool solenoidHasStopped = false;
 inline uint32_t solenoidStartedAt = 0;
 inline uint32_t solenoidStoppedAt = 0;
@@ -33,11 +34,12 @@ inline void actuatorDiagnostic(const char* event) {
 }
 
 inline bool timedActuatorBusy() {
-    return solenoidPending || solenoidActive || buzzerPending || buzzerTimed;
+    return solenoidPending || (!SOLENOID_HOLD_MODE && solenoidActive) || buzzerPending || buzzerTimed;
 }
 
 inline void initActuators() {
     solenoidPending = solenoidActive = solenoidHasStopped = false;
+    solenoidRemoteHold = false;
     unlockRequestSequence = 0;
     buzzerPending = buzzerTimed = false;
     buzzerOwner = BuzzerOwner::None;
@@ -61,14 +63,14 @@ inline void initActuators() {
 }
 
 // Queue only: MQTT callbacks must return before GPIO activation.
-inline bool unlockLocker() {
+inline bool requestSolenoidOn(bool remote = false) {
 #if ENABLE_ACTUATORS
     if (solenoidPending || solenoidActive ||
         (solenoidHasStopped && uint32_t(millis() - solenoidStoppedAt) < SOLENOID_REST_MS)) {
         return false; // Never renew an active deadline or queue a second pulse.
     }
     solenoidPending = true;
-    ++unlockRequestSequence;
+    solenoidRemoteHold = SOLENOID_HOLD_MODE && remote;
     actuatorDiagnostic("solenoid queued");
     return true;
 #else
@@ -77,8 +79,9 @@ inline bool unlockLocker() {
 #endif
 }
 
-inline void lockLocker() {
+inline void stopSolenoid() {
     solenoidPending = false;
+    solenoidRemoteHold = false;
 #if ENABLE_ACTUATORS
     digitalWrite(SOLENOID_PIN, SOLENOID_INACTIVE_LEVEL);
 #endif
@@ -87,6 +90,28 @@ inline void lockLocker() {
         solenoidStoppedAt = millis();
     }
     solenoidActive = false;
+}
+
+// Verified hold installation: HIGH extends the bolt (lock), LOW retracts it.
+// Preserve the previous pulse command mapping in environments without hold mode.
+inline bool unlockLocker(bool remote = false) {
+#if SOLENOID_HOLD_MODE
+    stopSolenoid();
+    if (!ENABLE_ACTUATORS) return false;
+#else
+    if (!requestSolenoidOn(remote)) return false;
+#endif
+    ++unlockRequestSequence;
+    return true;
+}
+
+inline bool lockLocker(bool remote = false) {
+#if SOLENOID_HOLD_MODE
+    return requestSolenoidOn(remote);
+#else
+    stopSolenoid();
+    return ENABLE_ACTUATORS;
+#endif
 }
 
 inline void finishRemoteBeep(bool completed) {
@@ -178,16 +203,17 @@ inline void endTamperSound() {
 
 inline void stopActuators() {
     // Clear both outputs before any diagnostics or further processing.
-    lockLocker();
+    if (SOLENOID_HOLD_MODE) unlockLocker();
+    else stopSolenoid();
     buzzerOff();
     actuatorDiagnostic("all stopped");
 }
 
 inline void updateActuators() {
     const uint32_t now = millis();
-    const bool solenoidExpired = solenoidActive && uint32_t(now - solenoidStartedAt) >= SOLENOID_PULSE_MS;
+    const bool solenoidExpired = !SOLENOID_HOLD_MODE && solenoidActive && uint32_t(now - solenoidStartedAt) >= SOLENOID_PULSE_MS;
     const bool buzzerExpired = buzzerTimed && uint32_t(now - buzzerStartedAt) >= buzzerDurationMs;
-    if (solenoidExpired) lockLocker();
+    if (solenoidExpired) stopSolenoid();
     if (buzzerExpired) { finishRemoteBeep(true); buzzerOff(); }
 #if ENABLE_ACTUATORS
     if (solenoidPending) {

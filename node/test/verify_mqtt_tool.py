@@ -74,10 +74,10 @@ def simulated_cli(initial, action=False, mode='completed'):
 
 
 def main():
-    for value in (0, .00234567, 5.1, 10):
+    for value in (-1.5310632, -.00001, 0, .00234567, 5.1, 10):
         d = dict(device_id=META['device_id'], weight_kg=value, timestamp=0)
         assert validate('weight', d) == d
-    for value in (-.00001, -1.5310632, 10.0001, True, float('nan'), float('inf'), 10**400):
+    for value in (10.0001, True, float('nan'), float('inf'), float('-inf'), 10**400):
         rejects(lambda: validate('weight', dict(device_id=META['device_id'], weight_kg=value, timestamp=0)))
     for value in (-55, -10.1, 80.1, 125):
         validate('temperature', dict(device_id=META['device_id'], temperature_c=value, timestamp=0))

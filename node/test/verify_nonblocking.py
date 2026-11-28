@@ -80,7 +80,7 @@ wifi=r'''
 #define WIFI_STA 1
 inline int wifiStatus=0,wifiAttempts=0,connects=0,networkCalls=0;
 inline bool brokerUp=false,mqttUp=false;
-inline void netCheck(){assert(!solenoidActive&&!buzzerTimed);++networkCalls;}
+inline void netCheck(){assert((SOLENOID_HOLD_MODE||!solenoidActive)&&!buzzerTimed);++networkCalls;}
 struct WiFiMock{
  void mode(int){netCheck();} void setAutoReconnect(bool){netCheck();}
  int status(){return wifiStatus;}
@@ -115,8 +115,9 @@ public:
   netCheck();
   if(!incoming.empty()){
    auto data=incoming;incoming.clear();char topic[]="locker/01/command";
+   bool wasActive=solenoidActive;
    callback(topic,(byte*)data.data(),data.size());
-   assert(!solenoidActive&&!buzzerTimed); // Callback must only queue, not energize.
+   assert((!solenoidActive||(SOLENOID_HOLD_MODE&&wasActive))&&!buzzerTimed); // Never energize a new output inside the callback.
    clockMs+=callbackStall;
   }
   return true;

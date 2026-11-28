@@ -17,13 +17,13 @@ struct WireMock{
 ''',
 'HX711.h': r'''
 #pragma once
-inline bool hxReady=true,hxForced=false;inline int hxReads=0;inline long hxRaw=11358;inline float hxValue=0;
+inline bool hxReady=true,hxForced=false;inline int hxReads=0;inline long hxRaw=11671;inline float hxValue=0;
 class HX711{public:
  float factor=0;long offset=0;
  void begin(int,int){} void set_scale(float f){factor=f;} void set_offset(long n){offset=n;}
  bool is_ready(){return hxReady;}
  float get_units(int n){assert(n==1);++hxReads;return hxForced?hxValue:(hxRaw-offset)/factor;}
- long read(){++hxReads;return 11358;}
+ long read(){++hxReads;return 11671;}
 };
 ''',
 'Adafruit_Sensor.h': '#pragma once\n',
@@ -61,12 +61,12 @@ source=r'''
 #include <limits>
 int main(){
  initSensors();assert(!tempWait&&wireTimeout==20);
- assert(scale.offset==8823L&&fabsf(scale.factor-5762.6623f)<.001f);
+ assert(scale.offset==9247L&&fabsf(scale.factor-5509.3939f)<.001f);
  pollSensors();assert(hxReads==1&&wireRequests==1&&tempReads==0);
  assert(sensorData.motion.valid&&sensorData.weight.valid);
  assert(fabsf(sensorData.motion.value.ax-9.80665f)<.0001f);
  assert(fabsf(sensorData.motion.value.gx-.034906585f)<.00001f);
- assert(fabsf(sensorData.weight.value-.439901f)<.0001f);
+ assert(fabsf(sensorData.weight.value-.440f)<.0001f);
  clockMs=19;pollSensors();assert(wireRequests==1&&hxReads==1);
  clockMs=20;pollSensors();assert(wireRequests==2&&hxReads==1);
  clockMs=100;pollSensors();assert(wireRequests==3&&hxReads==2);
@@ -84,12 +84,12 @@ int main(){
  clockMs=2750;tempValue=std::numeric_limits<float>::quiet_NaN();pollSensors();assert(!sensorData.temperature.valid);
  clockMs=3750;tempValue=50;pollSensors();assert(sensorData.temperature.valid&&tempReads==4);
  assert(addressSearches==1); // No repeated ROM searches.
- // Shared range predicate rejects finite disconnected-zero raw and implausible values.
- hxRaw=0;clockMs=3900;pollSensors();assert(!sensorData.weight.valid);
- for(float v:{-1.5310632f,-.00001f,10.0001f,NAN,INFINITY}){
+ // Negative readings are preserved; plausible numbers do not prove connectivity.
+ hxRaw=0;clockMs=3900;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value<0);
+ for(float v:{10.0001f,NAN,INFINITY,-INFINITY}){
   hxForced=true;hxValue=v;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
  }
- for(float v:{0.0f,.44f,5.1f,10.0f}){
+ for(float v:{-1.5310632f,-.008f,-.00001f,0.0f,.44f,5.1f,10.0f}){
   hxValue=v;clockMs+=100;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==v);
  }
  assert(validTemperature(-55)&&validTemperature(125)&&!validTemperature(-55.01f)&&!validTemperature(125.01f));
@@ -112,24 +112,28 @@ JsonDocument event(unsigned i){JsonDocument d;assert(i<mqttCount);assert(!deseri
 unsigned weightMessages(){unsigned n=0;for(auto& topic:publishedTopics)if(topic==TOPIC_WEIGHT)++n;return n;}
 int main(){
  initActuators();initSensors();initAlertManager(reportLocalAlert);initMQTT();wifiStatus=WL_CONNECTED;mqttUp=true;
- hxRaw=0;pollSensors();assert(!sensorData.weight.valid);checkMQTTSensorHealth();reportSensorData();
- assert(weightMessages()==0&&!status()["weight_valid"].as<bool>()); // Disconnected all-zero raw is not fake zero kg.
+ hxReady=false;pollSensors();assert(!sensorData.weight.valid);checkMQTTSensorHealth();reportSensorData();
+ assert(weightMessages()==0&&!status()["weight_valid"].as<bool>());
  clockMs=3000;pollSensors();checkMQTTSensorHealth();assert(mqttCount==1);
  assert(event(0)["event"]=="sensor_error"&&event(0)["sensor"]=="hx711"&&event(0)["state"]=="active");
- hxRaw=11358;clockMs=3100;pollSensors();checkMQTTSensorHealth();assert(event(1)["state"]=="clear");
+ hxReady=true;hxRaw=11671;clockMs=3100;pollSensors();checkMQTTSensorHealth();assert(event(1)["state"]=="clear");
  assert(status()["weight_valid"].as<bool>());reportSensorData();assert(weightMessages()==1);
  hxReady=false;clockMs=3500;pollSensors();assert(status()["weight_valid"].as<bool>());
  clockMs=3601;pollSensors();checkMQTTSensorHealth();assert(!status()["weight_valid"].as<bool>()&&event(2)["state"]=="active");
  auto count=weightMessages();reportSensorData();assert(weightMessages()==count);
  clockMs=sensorData.weight.timestamp;pollSensors();assert(!sensorData.weight.valid&&!status()["weight_valid"].as<bool>()); // A full uptime wrap cannot resurrect aged-out weight.
  hxReady=true;hxForced=true;
- for(float v:{-1.5310632f,-.00001f,NAN,INFINITY,10.0001f}){
+ for(float v:{NAN,INFINITY,-INFINITY,10.0001f}){
   hxValue=v;clockMs+=100;pollSensors();assert(!sensorData.weight.valid&&!status()["weight_valid"].as<bool>());
   reportSensorData();assert(weightMessages()==count);
  }
- for(float v:{0.0f,5.1f,10.0f}){
+ for(float v:{-1.5310632f,-.008f,-.00001f,0.0f,5.1f,10.0f}){
   hxValue=v;clockMs+=100;pollSensors();assert(status()["weight_valid"].as<bool>());
   reportSensorData();assert(weightMessages()==++count);
+  bool matched=false;for(size_t i=published.size();i>0;--i)if(publishedTopics[i-1]==TOPIC_WEIGHT){
+   JsonDocument weight;assert(!deserializeJson(weight,published[i-1]));
+   assert(fabsf(weight["weight_kg"].as<float>()-v)<.000001f);matched=true;break;
+  }assert(matched);
  }
  tempValue=125;clockMs+=1000;pollSensors();assert(status()["temperature_valid"].as<bool>());
  reportSensorData();bool hot=false;for(unsigned i=0;i<published.size();++i)if(publishedTopics[i]==TOPIC_TEMPERATURE){JsonDocument d;deserializeJson(d,published[i]);if(d["temperature_c"]==125)hot=true;}assert(hot);

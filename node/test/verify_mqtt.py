@@ -136,7 +136,7 @@ int main(){
  for(unsigned i=0;i<25;++i){loop();clockMs+=9;}
  loop();assert(!buzzerToneOn&&motionReads-mBefore>=12&&weightReads-wBefore>=2);
  // Full status revision, consistent value validation, and RECOVERY changes before health grace.
- reset();sensorData.weight.valid=true;sensorData.weight.value=-1.5310632f;mqttStatus();
+ reset();sensorData.weight.valid=true;sensorData.weight.value=10.0001f;mqttStatus();
  auto full=lastPublished();assert(full["contract_revision"]=="shared-v1"&&!full["weight_valid"].as<bool>()&&full["orientation_alert"].is<bool>());
  sensorData.weight.value=.44f;checkMQTTSensorHealth();assert(mqttStatusDue);mqttStatus();assert(lastPublished()["weight_valid"].as<bool>());
  alertManager.tamperState=TamperState::Recovery;checkMQTTSensorHealth();assert(mqttStatusDue);mqttStatus();assert(lastPublished()["tamper_state"]=="RECOVERY");

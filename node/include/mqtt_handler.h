@@ -110,6 +110,10 @@ inline bool mqttBeepTracked=false,mqttBeepStarted=false;
 inline unsigned mqttLegacyNextSlot=0;
 inline bool mqttLegacyConnected=false,mqttLegacyStatusCleared=false;
 inline void mqttLegacyDisconnect() {
+    // A remotely commanded hold ends when this connection is observed lost.
+    // LOW also unlocks this installation: network-loss behavior is fail-open.
+    // Local Serial holds remain under local x / remote unlock control.
+    if(solenoidRemoteHold)stopSolenoid();
     // Keep recent command IDs across reconnects, but never replay their results.
     unsigned kept=0;
     for(unsigned i=0;i<mqttCount;++i){
@@ -124,10 +128,16 @@ inline void mqttLegacyDisconnect() {
 #endif
 inline void serviceMQTTActuatorEvents() {
     if(mqttPulseTracked){
-        if(solenoidActive&&!mqttPulseStarted){mqttPulseStarted=true;mqttPulseStart=solenoidStartedAt;mqttAckAt(mqttPulseId,"unlock","started","relay_active",solenoidStartedAt);}
+        const char* action=SOLENOID_HOLD_MODE?"lock":"unlock";
+        if(solenoidActive&&!mqttPulseStarted){mqttPulseStarted=true;mqttPulseStart=solenoidStartedAt;mqttAckAt(mqttPulseId,action,"started","relay_active",solenoidStartedAt);}
+        if(SOLENOID_HOLD_MODE && solenoidActive && mqttPulseStarted){
+            // Hold command is executed once GPIO is active, not when hold ends.
+            mqttAckAt(mqttPulseId,action,"completed","relay_hold_commanded",solenoidStartedAt);
+            mqttPulseTracked=false;
+        }
         if(!solenoidActive&&!solenoidPending){
             bool complete=mqttPulseStarted&&uint32_t(solenoidStoppedAt-mqttPulseStart)>=SOLENOID_PULSE_MS;
-            mqttAckAt(mqttPulseId,"unlock",complete?"completed":"cancelled",complete?"pulse_finished":"stopped_before_deadline",mqttPulseStarted?solenoidStoppedAt:millis());
+            mqttAckAt(mqttPulseId,action,complete?"completed":"cancelled",complete?"pulse_finished":"stopped_before_deadline",mqttPulseStarted?solenoidStoppedAt:millis());
             mqttPulseTracked=false;
         }
     }
@@ -179,11 +189,15 @@ inline void mqttLegacyCommand(JsonDocument& doc) {
     seen.used=true;snprintf(seen.id,sizeof seen.id,"%s",id);
     if((unlock||lock)&&!ENABLE_ACTUATORS){mqttAck(id,action,"rejected","solenoid_disabled");return;}
     if(buzzer&&!ENABLE_BUZZER){mqttAck(id,action,"rejected","buzzer_disabled");return;}
-    if(unlock){
-        if(!unlockLocker()){mqttAck(id,action,"rejected","busy_or_cooldown");return;}
-        snprintf(mqttPulseId,sizeof mqttPulseId,"%s",id);mqttPulseTracked=true;mqttPulseStarted=false;
-    }else if(lock){
-        lockLocker();serviceMQTTActuatorEvents();mqttAck(id,action,"completed","output_commanded");
+    if(unlock||lock){
+        const bool energize=SOLENOID_HOLD_MODE?lock:unlock;
+        const bool accepted=lock?lockLocker(true):unlockLocker(true);
+        if(!accepted){mqttAck(id,action,"rejected","busy_or_cooldown");return;}
+        if(energize){
+            snprintf(mqttPulseId,sizeof mqttPulseId,"%s",id);mqttPulseTracked=true;mqttPulseStarted=false;
+        }else{
+            serviceMQTTActuatorEvents();mqttAck(id,action,"completed","output_commanded");
+        }
     }else if(!strcmp(state,"off")){
         buzzerOff();serviceMQTTActuatorEvents();mqttAck(id,action,"completed","output_commanded");
     }else{
@@ -228,7 +242,7 @@ inline void mqttCallback(char* topic,byte* payload,unsigned length) {
     if((unlock||lock)&&!ENABLE_ACTUATORS){mqttAck(id,action,"rejected","solenoid_disabled");return;}
     if(buzzer&&!ENABLE_BUZZER){mqttAck(id,action,"rejected","buzzer_disabled");return;}
     if(unlock){
-        if(!unlockLocker()){mqttAck(id,action,"rejected","busy_or_cooldown");return;}
+        if(!unlockLocker(true)){mqttAck(id,action,"rejected","busy_or_cooldown");return;}
         snprintf(mqttPulseId,sizeof mqttPulseId,"%s",id);mqttPulseTracked=true;mqttPulseStarted=false;
     }else if(lock){lockLocker();serviceMQTTActuatorEvents();}
     else if(timed){
@@ -345,6 +359,12 @@ inline void mqttLoop() {
     if(!mqttClient.connected())return;
     mqttClient.loop(); // May queue a pulse; it starts only after returning to main loop.
     if(timedActuatorBusy())return;
+    if(!mqttClient.connected()){
+#if MQTT_LEGACY_COMPAT
+        if(mqttLegacyConnected)mqttLegacyDisconnect();
+#endif
+        return;
+    }
     if((mqttStatusDue||uint32_t(millis()-mqttLastStatus)>=MQTT_STATUS_MS)&&!mqttStatus())return;
     if(mqttCount){auto& entry=mqttOutbox[mqttHead];if(mqttClient.publish(entry.topic,entry.body,false)){mqttHead=(mqttHead+1)%MQTT_OUTBOX_SIZE;--mqttCount;}else ++mqttPublishFailures;}
 }
