@@ -1,0 +1,579 @@
+[
+  {
+    "topic": "locker/01/weight",
+    "payload": {
+      "device_id": "ESP32_LOCKER_01",
+      "weight_kg": 0.123456702,
+      "timestamp": 0
+    }
+  },
+  {
+    "topic": "locker/01/temperature",
+    "payload": {
+      "device_id": "ESP32_LOCKER_01",
+      "temperature_c": 25.5,
+      "timestamp": 0
+    }
+  },
+  {
+    "topic": "locker/01/motion",
+    "payload": {
+      "device_id": "ESP32_LOCKER_01",
+      "ax": 0,
+      "ay": 0,
+      "az": 9.3,
+      "magnitude": 9.3,
+      "vibration_score": 0.50665,
+      "timestamp": 0,
+      "gx": 0.1,
+      "gy": 0.2,
+      "gz": 0.3,
+      "dynamic_accel": null,
+      "gyro_magnitude": 0.374166,
+      "abnormal_windows": 0,
+      "baseline_ready": false,
+      "tamper_state": "NORMAL"
+    }
+  },
+  {
+    "topic": "locker/01/command",
+    "payload": {
+      "command_id": "pulse-1",
+      "action": "unlock",
+      "session": "0000008200000083",
+      "issued_at_ms": 0,
+      "ttl_ms": 5000
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008000000081",
+      "timestamp": 0,
+      "command_id": "pulse-1",
+      "action": "unlock",
+      "status": "accepted",
+      "reason": "queued",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008000000081",
+      "timestamp": 0,
+      "command_id": "pulse-1",
+      "action": "unlock",
+      "status": "started",
+      "reason": "relay_active",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008000000081",
+      "timestamp": 500,
+      "command_id": "pulse-1",
+      "action": "unlock",
+      "status": "completed",
+      "reason": "pulse_finished",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/command",
+    "payload": {
+      "command_id": "fixture-lock",
+      "action": "lock",
+      "session": "0000008600000087",
+      "issued_at_ms": 100,
+      "ttl_ms": 5000
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008400000085",
+      "timestamp": 100,
+      "command_id": "lock",
+      "action": "lock",
+      "status": "completed",
+      "reason": "output_commanded",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/command",
+    "payload": {
+      "command_id": "on",
+      "action": "buzzer",
+      "session": "0000008600000087",
+      "issued_at_ms": 100,
+      "ttl_ms": 5000,
+      "state": "on"
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008400000085",
+      "timestamp": 100,
+      "command_id": "on",
+      "action": "buzzer",
+      "status": "completed",
+      "reason": "output_commanded",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/command",
+    "payload": {
+      "command_id": "off",
+      "action": "buzzer",
+      "session": "0000008600000087",
+      "issued_at_ms": 100,
+      "ttl_ms": 5000,
+      "state": "off"
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000008400000085",
+      "timestamp": 100,
+      "command_id": "off",
+      "action": "buzzer",
+      "status": "completed",
+      "reason": "output_commanded",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/status",
+    "payload": {
+      "status": "offline",
+      "device_id": "ESP32_LOCKER_01",
+      "boot_id": "0000009e0000009f"
+    }
+  },
+  {
+    "topic": "locker/01/status",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "0000009e0000009f",
+      "timestamp": 1000,
+      "status": "online",
+      "command_session": "000000a2000000a3",
+      "contract_revision": "shared-v1",
+      "tamper_state": "NORMAL",
+      "temperature_alert": false,
+      "weight_alert": false,
+      "orientation_alert": false,
+      "motion_valid": false,
+      "weight_valid": false,
+      "temperature_valid": false,
+      "outbox_dropped": 0,
+      "publish_failures": 0
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000a4000000a5",
+      "timestamp": 123,
+      "event_id": 1,
+      "event": "tamper_detected",
+      "source_event": "sustained_shake",
+      "severity": "high",
+      "state": "active",
+      "value": 3,
+      "threshold": 3,
+      "unit": "abnormal_subwindows",
+      "accel_peak": 0,
+      "gyro_peak": 0
+    }
+  },
+  {
+    "topic": "locker/01/command",
+    "payload": {
+      "command_id": "beep-1",
+      "action": "buzzer",
+      "session": "000000ae000000af",
+      "issued_at_ms": 0,
+      "ttl_ms": 5000,
+      "state": "on",
+      "duration_ms": 250
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000ac000000ad",
+      "timestamp": 0,
+      "command_id": "beep-1",
+      "action": "buzzer",
+      "status": "accepted",
+      "reason": "queued",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000ac000000ad",
+      "timestamp": 0,
+      "command_id": "beep-1",
+      "action": "buzzer",
+      "status": "started",
+      "reason": "buzzer_active",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000ac000000ad",
+      "timestamp": 250,
+      "command_id": "beep-1",
+      "action": "buzzer",
+      "status": "completed",
+      "reason": "beep_finished",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000b0000000b1",
+      "timestamp": 100,
+      "command_id": "cancel-beep",
+      "action": "buzzer",
+      "status": "cancelled",
+      "reason": "stopped_before_deadline",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-0",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-1",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-2",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-3",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-4",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-5",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/ack",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000d0000000d1",
+      "timestamp": 0,
+      "command_id": "duration-6",
+      "action": "buzzer",
+      "status": "rejected",
+      "reason": "invalid_buzzer_duration",
+      "physical_confirmed": false
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 123,
+      "event_id": 3,
+      "event": "tamper_detected",
+      "source_event": "sustained_shake",
+      "severity": "high",
+      "state": "active",
+      "value": 3,
+      "threshold": 3,
+      "unit": "abnormal_subwindows",
+      "accel_peak": 2.8,
+      "gyro_peak": 1.7
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 456,
+      "event_id": 4,
+      "event": "tamper_detected",
+      "source_event": "sustained_shake",
+      "severity": "high",
+      "state": "clear",
+      "value": 0,
+      "threshold": 3,
+      "unit": "abnormal_subwindows",
+      "accel_peak": 2.8,
+      "gyro_peak": 1.7
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 123,
+      "event_id": 5,
+      "event": "tamper_detected",
+      "source_event": "orientation_change",
+      "severity": "high",
+      "state": "active",
+      "value": 25,
+      "threshold": 20,
+      "unit": "deg"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 456,
+      "event_id": 6,
+      "event": "tamper_detected",
+      "source_event": "orientation_change",
+      "severity": "high",
+      "state": "clear",
+      "value": 0,
+      "threshold": 20,
+      "unit": "deg"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 123,
+      "event_id": 7,
+      "event": "temperature_high",
+      "source_event": "high_temperature",
+      "severity": "high",
+      "state": "active",
+      "value": 46,
+      "threshold": 45,
+      "unit": "C"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 456,
+      "event_id": 8,
+      "event": "temperature_high",
+      "source_event": "high_temperature",
+      "severity": "high",
+      "state": "clear",
+      "value": 42,
+      "threshold": 45,
+      "unit": "C"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 123,
+      "event_id": 9,
+      "event": "weight_anomaly",
+      "source_event": "weight_change",
+      "severity": "medium",
+      "state": "active",
+      "value": 0.06,
+      "threshold": 0.05,
+      "unit": "kg"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000e8000000e9",
+      "timestamp": 456,
+      "event_id": 10,
+      "event": "weight_anomaly",
+      "source_event": "weight_change",
+      "severity": "medium",
+      "state": "clear",
+      "value": 0,
+      "threshold": 0.05,
+      "unit": "kg"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000f8000000f9",
+      "timestamp": 3000,
+      "event_id": 3,
+      "event": "sensor_error",
+      "source_event": "sensor_failure",
+      "severity": "medium",
+      "reason": "invalid_or_stale",
+      "sensor": "mpu6050",
+      "state": "active"
+    }
+  },
+  {
+    "topic": "locker/01/alert",
+    "payload": {
+      "schema_version": 1,
+      "device_id": "ESP32_LOCKER_01",
+      "locker_id": "01",
+      "boot_id": "000000f8000000f9",
+      "timestamp": 3001,
+      "event_id": 4,
+      "event": "sensor_error",
+      "source_event": "sensor_failure",
+      "severity": "medium",
+      "reason": "invalid_or_stale",
+      "sensor": "mpu6050",
+      "state": "clear"
+    }
+  }
+]

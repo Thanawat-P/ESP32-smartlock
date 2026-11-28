@@ -9,8 +9,28 @@
 #define WIFI_PASSWORD "YOUR_PASSWORD"
 #define MQTT_BROKER "192.168.1.100"
 #endif
+#ifndef MQTT_PORT
 #define MQTT_PORT 1883
+#endif
+#ifndef MQTT_USERNAME
+#define MQTT_USERNAME ""
+#endif
+#ifndef MQTT_PASSWORD
+#define MQTT_PASSWORD ""
+#endif
 #define MQTT_CLIENT_ID "ESP32_LOCKER_01"
+#define MQTT_CONTRACT_REVISION "shared-v1"
+// Explicit opt-in via the locker_gateway_compat PlatformIO environment only.
+#ifndef MQTT_LEGACY_COMPAT
+#define MQTT_LEGACY_COMPAT 0
+#endif
+#define LOCKER_ID "01"
+#define MQTT_KEEPALIVE_S 15
+#define MQTT_STATUS_MS 5000UL
+#define MQTT_PACKET_BYTES 1024
+#define MQTT_COMMAND_TTL_MAX_MS 10000UL
+#define MQTT_COMMAND_CACHE_SIZE 32
+#define MQTT_OUTBOX_SIZE 16
 
 // Selected by PlatformIO: locker_full=1, offline_locker_full=0.
 // Switch environments instead of editing this fallback.
@@ -52,13 +72,74 @@
 #define BUZZER_PIN 26
 
 // Sensor settings
+#ifndef SENSOR_INTERVAL
 #define SENSOR_INTERVAL 1000
+#endif
+#define I2C_TIMEOUT_MS 20
+#define MOTION_SAMPLE_MS 20UL
+#define WEIGHT_SAMPLE_MS 100UL
+#define TEMPERATURE_SAMPLE_MS 1000UL
+#define MOTION_MAX_AGE_MS 100UL
+#define WEIGHT_MAX_AGE_MS 500UL
+#define TEMPERATURE_MAX_AGE_MS 2500UL
 
-// HX711 calibration
-// Set both from a real calibration; factor is signed raw counts per kg.
-#define HX711_CALIBRATED 0
-#define HX711_ZERO_OFFSET 0L
-#define HX711_CALIBRATION_FACTOR 1.0f
+// Experimental local-alert settings; validate on the installed locker.
+#define MOTION_BASELINE_MS 2000UL
+#define MOTION_BASELINE_MIN_SAMPLES 50
+#define MOTION_STATIONARY_GYRO 0.15f
+#define MOTION_BASELINE_TOLERANCE 0.3f
+#define MOTION_BASELINE_MIN_MAGNITUDE 5.0f
+#define MOTION_BASELINE_MAX_MAGNITUDE 15.0f
+#define DYNAMIC_ACCEL_THRESHOLD 2.0f
+#define GRAVITY_FILTER_TAU_MS 250.0f
+#define SHAKE_WINDOW_MS 2000UL
+#define SHAKE_SUBWINDOW_MS 500UL
+#define SHAKE_SUBWINDOW_COUNT 4
+#define SHAKE_MIN_ABNORMAL_SAMPLES 5
+#define SHAKE_MIN_ABNORMAL_WINDOWS 3
+#define SHAKE_MIN_VALID_SAMPLES 15
+#define SHAKE_RECOVERY_ACCEL 1.0f
+#define SHAKE_RECOVERY_GYRO 0.75f
+#define SHAKE_RECOVERY_MS 2000UL
+#ifndef ENABLE_ORIENTATION_ALERTS
+#define ENABLE_ORIENTATION_ALERTS 0
+#endif
+#ifndef MOTION_SAMPLE_DIAGNOSTICS
+#define MOTION_SAMPLE_DIAGNOSTICS 0
+#endif
+#define ACCEL_DEVIATION_RESET 1.5f
+#define GYRO_ALERT_THRESHOLD 1.5f
+#define ORIENTATION_THRESHOLD_DEG 20.0f
+#define ORIENTATION_RESET_DEG 10.0f
+#define ORIENTATION_CONFIRM_MS 1000UL
+#define MOTION_ALERT_RESET_MS 300UL
+#define TEMPERATURE_ALERT_C 45.0f
+#define TEMPERATURE_HYSTERESIS_C 2.0f
+#define TEMPERATURE_CONFIRM_MS 5000UL
+#ifndef ENABLE_WEIGHT_ALERTS
+#define ENABLE_WEIGHT_ALERTS 0
+#endif
+#define WEIGHT_CHANGE_THRESHOLD_KG 0.05f
+#define WEIGHT_CHANGE_RESET_KG 0.025f
+#define ALERT_BEEP_DURATION_MS 1000UL
+#define ALERT_BEEP_ON_MS 150UL
+#define ALERT_BEEP_OFF_MS 150UL
+#define ALERT_BEEP_COOLDOWN_MS 10000UL
+#define WIFI_RETRY_MS 10000UL
+#define MQTT_RETRY_MS 5000UL
+#define MQTT_SOCKET_TIMEOUT_S 1
+// Optional timestamped timing diagnostics; SENSOR_INTERVAL can be overridden for tests.
+#ifndef ACTUATOR_DIAGNOSTICS
+#define ACTUATOR_DIAGNOSTICS 0
+#endif
+
+// Preliminary HX711 recalibration: user-supplied empty offset 9247 counts.
+// Loaded mean 11671.1333: last 30 samples (845-874) of the new log; ~0.440 kg
+// (estimated full 420 ml bottle, not a certified/measured reference mass).
+// Factor is signed raw counts/kg; replace after calibration with known masses.
+#define HX711_CALIBRATED 1
+#define HX711_ZERO_OFFSET 9247L
+#define HX711_CALIBRATION_FACTOR 5509.3939f
 
 // User reports the original solenoid_test now operates the relay/solenoid.
 // Enable commands only; initialization does not pulse the solenoid.
@@ -69,12 +150,22 @@
 #define BUZZER_PWM_CHANNEL 0
 #define BUZZER_FREQUENCY_HZ 2000
 #define BUZZER_TEST_MS 250
+#define BUZZER_REMOTE_MIN_MS 100UL
+#define BUZZER_REMOTE_MAX_MS 1000UL
 
 // Retain the levels from the original relay test reported working by the user:
 // HIGH for a 500 ms pulse, LOW for idle. No lock-state feedback is available.
 #define SOLENOID_ACTIVE_LEVEL HIGH
 #define SOLENOID_INACTIVE_LEVEL LOW
 #define SOLENOID_PULSE_MS 500
+// User verified: HIGH extends/locks, LOW retracts/unlocks in hold installation.
+// Compatibility environment opts into HIGH lock hold until unlock/x/reset.
+// Requires a continuous-duty solenoid; no physical position feedback or cutoff.
+#ifndef SOLENOID_HOLD_MODE
+#define SOLENOID_HOLD_MODE 0
+#endif
+// Minimum inactive interval, matching the standalone relay test.
+#define SOLENOID_REST_MS 5000UL
 #define SOLENOID_POLARITY_VERIFIED 1
 
 #if ENABLE_ACTUATORS && !SOLENOID_POLARITY_VERIFIED
