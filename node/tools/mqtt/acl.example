@@ -1,0 +1,13 @@
+user locker01
+topic read locker/01/command
+topic write locker/01/weight
+topic write locker/01/temperature
+topic write locker/01/motion
+topic write locker/01/status
+topic write locker/01/alert
+topic write locker/01/ack
+
+user test_gateway
+topic read locker/01/#
+topic write locker/01/command
+topic write locker/01/test/#

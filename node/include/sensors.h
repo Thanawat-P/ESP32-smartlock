@@ -10,6 +10,7 @@
 #include <DallasTemperature.h>
 
 #include "config.h"
+#include "sensor_data.h"
 
 // Sensor objects
 inline HX711 scale;
@@ -23,23 +24,23 @@ inline DallasTemperature tempSensor(&oneWire);
 inline unsigned long tempRequestTime = 0;
 inline bool tempConversionPending = false;
 
-// Motion data structure
-struct MotionData {
-    float ax;
-    float ay;
-    float az;
-    float gx;
-    float gy;
-    float gz;
-    float magnitude;
-    float vibration;
-};
+// Latest measurements are shared by alerts and reporting; only polling reads I/O.
+inline SensorSnapshot sensorData;
+inline uint32_t lastMotionSample = 0, lastWeightSample = 0, lastTemperatureSample = 0;
+inline uint32_t motionMaxGapMs = 0;
+inline bool motionAttempted = false, weightAttempted = false, temperatureAttempted = false;
+inline DeviceAddress temperatureAddress;
+inline bool temperatureAddressReady = false;
 
 // =====================================
 // INITIALIZE SENSORS
 // =====================================
 
 inline void initSensors() {
+
+    sensorData = {};
+    motionAttempted = weightAttempted = temperatureAttempted = false;
+    motionMaxGapMs = 0;
 
     // Load Cell
     scale.begin(HX711_DOUT, HX711_SCK);
@@ -51,8 +52,9 @@ inline void initSensors() {
 
     // MPU6050
     Wire.begin(MPU_SDA, MPU_SCL);
+    Wire.setTimeOut(I2C_TIMEOUT_MS);
 
-    mpuReady = mpu.begin();
+    mpuReady = mpu.begin(0x68, &Wire);
     if (!mpuReady) {
         Serial.println("MPU6050 initialization failed!");
     } else {
@@ -60,6 +62,8 @@ inline void initSensors() {
         mpu.setAccelerometerRange(
             MPU6050_RANGE_2_G
         );
+
+        mpu.setGyroRange(MPU6050_RANGE_500_DEG);
 
         mpu.setFilterBandwidth(
             MPU6050_BAND_21_HZ
@@ -72,6 +76,7 @@ inline void initSensors() {
     tempSensor.begin();
 
     tempSensor.setWaitForConversion(false);
+    temperatureAddressReady = tempSensor.getAddress(temperatureAddress, 0);
 
     Serial.println("DS18B20 initialized");
 
@@ -94,7 +99,7 @@ inline bool readWeight(float &weight) {
 
     weight = scale.get_units(1);
 
-    return true;
+    return isfinite(weight);
 }
 
 // =====================================
@@ -104,17 +109,29 @@ inline bool readWeight(float &weight) {
 inline bool readMotion(MotionData &data) {
 
     if (!mpuReady) return false;
-    sensors_event_t a, g, temp;
-
-    mpu.getEvent(&a, &g, &temp);
-
-    data.ax = a.acceleration.x;
-    data.ay = a.acceleration.y;
-    data.az = a.acceleration.z;
-
-    data.gx = g.gyro.x;
-    data.gy = g.gyro.y;
-    data.gz = g.gyro.z;
+    // Adafruit getEvent() returns true even if its internal bus read fails.
+    // Use a checked burst, with the same 2g / 500 deg/s scaling configured above.
+    Wire.beginTransmission(uint8_t(0x68));
+    Wire.write(uint8_t(0x3B)); // ACCEL_XOUT_H; accel, temperature, gyro = 14 bytes.
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(uint8_t(0x68), size_t(14), true) != 14) return false;
+    uint8_t bytes[14];
+    for (unsigned i = 0; i < sizeof(bytes); ++i) {
+        if (!Wire.available()) return false;
+        bytes[i] = Wire.read();
+    }
+    auto signedWord = [&bytes](unsigned i) {
+        return int16_t((uint16_t(bytes[i]) << 8) | bytes[i+1]);
+    };
+    const float accelScale = 9.80665f / 16384.0f;
+    const float gyroScale = 0.017453292519943295f / 65.5f;
+    data.ax = signedWord(0) * accelScale;
+    data.ay = signedWord(2) * accelScale;
+    data.az = signedWord(4) * accelScale;
+    data.gx = signedWord(8) * gyroScale;
+    data.gy = signedWord(10) * gyroScale;
+    data.gz = signedWord(12) * gyroScale;
+    data.gyroMagnitude = vectorMagnitude(data.gx, data.gy, data.gz);
 
     data.magnitude = sqrt(
         data.ax * data.ax +
@@ -143,18 +160,75 @@ inline bool readTemperature(float &temperature) {
         return false;
     }
 
-    temperature = tempSensor.getTempCByIndex(0);
+    // Cache address to avoid a 1-Wire ROM search on every read.
+    if (!temperatureAddressReady) return false;
+    temperature = tempSensor.getTempC(temperatureAddress);
 
     // Start next conversion
     tempSensor.requestTemperatures();
 
     tempRequestTime = millis();
 
-    if (temperature == DEVICE_DISCONNECTED_C) {
+    if (!validTemperature(temperature)) {
         return false;
     }
 
     return true;
+}
+
+// One attempt per due sensor, no catch-up loop and no conversion waits.
+// service keeps actuator updates between synchronous bus transactions.
+inline void pollSensors(void (*service)() = nullptr) {
+    uint32_t now = millis();
+    if (!motionAttempted || uint32_t(now - lastMotionSample) >= MOTION_SAMPLE_MS) {
+        if (motionAttempted) {
+            uint32_t gap = now - lastMotionSample;
+            if (gap > motionMaxGapMs) motionMaxGapMs = gap;
+        }
+        motionAttempted = true;
+        lastMotionSample = now;
+        MotionData motion{};
+        sensorData.motion.valid = readMotion(motion) && validMotion(motion);
+        if (sensorData.motion.valid) sensorData.motion.value = motion;
+        sensorData.motion.timestamp = millis();
+        ++sensorData.motion.sequence;
+    }
+    if (service) service();
+    now = millis();
+    // Not-ready is not a new measurement. Retain the last sample until stale,
+    // and recheck next loop rather than losing an extra 100 ms conversion slot.
+    if ((!weightAttempted || uint32_t(now - lastWeightSample) >= WEIGHT_SAMPLE_MS) && scale.is_ready()) {
+        weightAttempted = true;
+        lastWeightSample = now;
+        sensorData.weight.valid = false;
+        sensorData.rawWeight.valid = false;
+#if HX711_CALIBRATED
+        float weight;
+        sensorData.weight.valid = readWeight(weight);
+        if (sensorData.weight.valid) sensorData.weight.value = weight;
+#else
+        if (scale.is_ready()) {
+            sensorData.rawWeight.value = scale.read();
+            sensorData.rawWeight.valid = true;
+        }
+#endif
+        sensorData.weight.timestamp = sensorData.rawWeight.timestamp = millis();
+        ++sensorData.weight.sequence;
+        ++sensorData.rawWeight.sequence;
+    }
+    if (service) service();
+    now = millis();
+    if (uint32_t(now - tempRequestTime) >= 750 &&
+        (!temperatureAttempted || uint32_t(now - lastTemperatureSample) >= TEMPERATURE_SAMPLE_MS)) {
+        temperatureAttempted = true;
+        lastTemperatureSample = now;
+        float temperature;
+        sensorData.temperature.valid = readTemperature(temperature);
+        if (sensorData.temperature.valid) sensorData.temperature.value = temperature;
+        sensorData.temperature.timestamp = millis();
+        ++sensorData.temperature.sequence;
+    }
+    if (service) service();
 }
 
 #endif
