@@ -92,17 +92,13 @@ struct WeightBaseline {
         return validWeight(weight);
     }
 
-    void print(uint32_t now, bool weightValid, float weight) const {
+    void print(uint32_t now) const {
         const bool fresh = count && uint32_t(now - lastSample) <= WEIGHT_MAX_AGE_MS;
         if (!fresh) {
-            Serial.printf("HX711 raw=unavailable baseline=%ld valid=%u state=UNKNOWN stability=unknown baseline_mode=frozen\n",
-                          baseline, unsigned(baselineValid));
+            Serial.printf("HX711 raw = unavailable baseline = %ld\n", baseline);
             return;
         }
-        Serial.printf("HX711 raw=%ld filtered=%ld baseline=%ld valid=%u diff=%ld kg=%.3f state=%s stability=%s baseline_mode=frozen\n",
-                      raw, filtered, baseline, unsigned(baselineValid), baselineValid ? filtered - baseline : 0L,
-                      weightValid ? weight : NAN, !weightValid ? "UNKNOWN" : (loaded ? "LOADED" : (stable(now) && labs(filtered - baseline) <= StabilityCounts ? "EMPTY_ESTIMATE" : "UNKNOWN")),
-                      stable(now) ? "stable" : "collecting/unstable");
+        Serial.printf("HX711 raw = %ld baseline = %ld\n", raw, baseline);
     }
 };
 

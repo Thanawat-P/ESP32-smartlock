@@ -46,9 +46,7 @@ inline void tareWeight() {
 
 inline void reportWeightDebug() {
 #if HX711_WEIGHT_DIAGNOSTICS
-    const auto& sample = sensorData.weight;
-    const uint32_t now = millis();
-    weightBaseline.print(now, readingFresh(sample, now, WEIGHT_MAX_AGE_MS), sample.value);
+    weightBaseline.print(millis());
 #endif
 }
 
