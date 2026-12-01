@@ -19,7 +19,7 @@ std::string beep(const char* id,const char* value="250",const char* state="on",c
 }
 int main(){
  reset();float value=.1234567f;publishWeight(value);auto w=lastPublished();assert(fabsf(w["weight_kg"].as<float>()-value)<.0000001f);assert(!retainedFlags.back());example(TOPIC_WEIGHT,published.back().c_str());
- size_t n=published.size();publishWeight(NAN);publishTemperature(-127);assert(published.size()==n);
+ size_t n=published.size();publishWeight(-.008f);publishWeight(NAN);publishWeight(INFINITY);publishWeight(-INFINITY);publishWeight(10.0001f);publishTemperature(-127);assert(published.size()==n);
  publishTemperature(25.5);example(TOPIC_TEMPERATURE,published.back().c_str());
  MotionData m{0,0,9.3f,.1f,.2f,.3f,9.3f,.50665f,.374f};publishMotion(m);auto motion=lastPublished();assert(motion["gx"].as<float>()==.1f&&motion["vibration_score"].as<float>()==m.vibration);example(TOPIC_MOTION,published.back().c_str());
  publishOK=false;n=published.size();publishWeight(1);assert(mqttPublishFailures==1&&published.size()==n);publishOK=true;
