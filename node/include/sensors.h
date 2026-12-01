@@ -11,7 +11,9 @@
 
 #include "config.h"
 #include "sensor_data.h"
+#include "weight_baseline.h"
 
+inline WeightBaseline weightBaseline;
 // Sensor objects
 inline HX711 scale;
 inline bool mpuReady = false;
@@ -32,6 +34,24 @@ inline bool motionAttempted = false, weightAttempted = false, temperatureAttempt
 inline DeviceAddress temperatureAddress;
 inline bool temperatureAddressReady = false;
 
+inline void tareWeight() {
+    if (!HX711_CALIBRATED) return;
+    if (!weightBaseline.stable(millis())) {
+        Serial.println("HX711 tare refused: wait for fresh, stable empty readings");
+        return;
+    }
+    Serial.println(weightBaseline.tare(millis()));
+    sensorData.weight.valid = false;
+}
+
+inline void reportWeightDebug() {
+#if HX711_WEIGHT_DIAGNOSTICS
+    const auto& sample = sensorData.weight;
+    const uint32_t now = millis();
+    weightBaseline.print(now, readingFresh(sample, now, WEIGHT_MAX_AGE_MS), sample.value);
+#endif
+}
+
 // =====================================
 // INITIALIZE SENSORS
 // =====================================
@@ -44,7 +64,8 @@ inline void initSensors() {
 
     // Load Cell
     scale.begin(HX711_DOUT, HX711_SCK);
-    // Never auto-tare on reboot: a stored item may still be on the scale.
+    weightBaseline = {};
+    if (HX711_CALIBRATED) weightBaseline.restore();
 
     Serial.println("HX711 initialized");
 
@@ -88,22 +109,6 @@ inline void initSensors() {
 // =====================================
 // READ LOAD CELL
 // =====================================
-
-inline bool readWeight(float &weight) {
-
-    if (!HX711_CALIBRATED || !scale.is_ready()) {
-        return false;
-    }
-
-    const long raw = scale.read();
-    // This installation has returned all-zero samples during a signal fault.
-    if (raw == 0) return false;
-
-    const float calibrated = (raw - HX711_ZERO_OFFSET) / HX711_CALIBRATION_FACTOR;
-    if (!isfinite(calibrated)) return false;
-    weight = calibrated > 0.0f ? calibrated : 0.0f;
-    return validWeight(weight);
-}
 
 // =====================================
 // READ MPU6050
@@ -204,16 +209,12 @@ inline void pollSensors(void (*service)() = nullptr) {
         weightAttempted = true;
         lastWeightSample = now;
         sensorData.weight.valid = false;
-        sensorData.rawWeight.valid = false;
+        const long raw = scale.read();
+        sensorData.rawWeight.value = raw;
+        sensorData.rawWeight.valid = WeightBaseline::rawValid(raw);
 #if HX711_CALIBRATED
-        float weight;
-        sensorData.weight.valid = readWeight(weight);
-        if (sensorData.weight.valid) sensorData.weight.value = weight;
-#else
-        if (scale.is_ready()) {
-            sensorData.rawWeight.value = scale.read();
-            sensorData.rawWeight.valid = true;
-        }
+        weightBaseline.observe(raw, millis());
+        sensorData.weight.valid = weightBaseline.calculate(sensorData.weight.value);
 #endif
         sensorData.weight.timestamp = sensorData.rawWeight.timestamp = millis();
         ++sensorData.weight.sequence;

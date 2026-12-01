@@ -28,11 +28,13 @@ mosquitto_pub -h "$LOCKER_BROKER_IP" -p 1883 \
 
 | `action` | ผลที่คาด | `lock_state` ใน ACK |
 | --- | --- | --- |
-| `lock` | GPIO27 HIGH ค้าง แกนยื่นล็อก | `lock_commanded` |
-| `unlock` | GPIO27 LOW ตัดไฟเพื่อปลดล็อก | `unlock_commanded` |
+| `lock` | GPIO27 LOW ตัดไฟให้สลักกลับสู่ตำแหน่งพร้อมล็อก | `lock_commanded` |
+| `unlock` | GPIO27 HIGH ให้หัวน็อตยื่นและสลักหด กลับ LOW เมื่อได้รับ `lock` หรือครบ 5 s | `unlock_commanded` ตอนเริ่มจ่ายไฟ |
 | `buzzer` | ดัง 250 ms เมื่อส่งโดยไม่ระบุ `state` | `unknown` |
 
-ACK `success:true` ยืนยันการสั่ง GPIO โดยมี `physical_confirmed:false` หลังปลดล็อกพัก 5 s ก่อนจ่ายไฟใหม่ Reset หรือการตรวจพบว่า Wi-Fi/MQTT หลุดระหว่างการล็อกที่สั่งจาก Gateway จะตัดไฟและไม่ล็อกกลับเอง การล็อกจาก Serial หยุดด้วย `x`, MQTT `unlock` หรือ reset ใช้โหลดจริงเมื่อยืนยันว่า solenoid รองรับการจ่ายไฟต่อเนื่องและ driver เหมาะสม เพราะโหมดค้างไม่มี timer ตัดไฟ
+ตอนบูต GPIO27 เป็น LOW โหมดเดโม `locker_gateway_compat` รับ `lock` หรือ Serial `x` ระหว่างจ่ายไฟได้ หากตรวจพบว่าเครือข่ายหลุดระหว่างการปลดล็อกที่สั่งจาก Gateway จะตัดไฟ ตัวจับเวลาแยกใน ESP32 ตัดไฟเมื่อครบ 5 s แม้ loop หลักกำลังรอเครือข่าย หลังตัดไฟจะพัก 5 s ก่อนปลดล็อกใหม่ และคำสั่งซ้ำไม่ต่อเวลา
+
+ACK `success:true` พร้อม `unlock_commanded` รายงานว่าเริ่มจ่ายไฟแล้วและยังส่ง `physical_confirmed:false` ตามเดิม เวลา 5 s เริ่มนับจากการสั่งขาใน ESP32 และใช้สำหรับเดโม ควรทดสอบกับ Pi ว่าจังหวะขึ้นสถานะบนหน้าจอยังเหลือเวลาเปิดบานเพียงพอ
 
 Gateway รุ่นนี้ไม่มี expiry ในคำสั่ง ESP32 กัน ID ซ้ำด้วยหน่วยความจำ 32 รายการล่าสุดใน boot เดียว หากไม่ได้ ACK ให้ตรวจสถานะจริงก่อนส่งคำสั่งใหม่ หน้าเว็บอาจยังแสดง `unknown` เพราะ Gateway เดิมไม่ได้อัปเดตสถานะกลอนจาก ACK
 
@@ -40,7 +42,7 @@ Gateway รุ่นนี้ไม่มี expiry ในคำสั่ง ESP
 
 | อาการ | วิธีแยกสาเหตุ |
 | --- | --- |
-| MPU6050 ขึ้น `i2cWriteReadNonStop returned Error -1` หลังสั่ง `lock` หรือกด `x` | ปิดไฟและถอดโหลด solenoid จาก Relay แล้วทดสอบใหม่ ถ้า error หาย ให้ตรวจไฟเลี้ยงและวงจรป้องกันแรงดันย้อนของ solenoid ถ้ายังขึ้น ให้ใช้ `mpu6050_test` และตรวจ SDA/SCL, ไฟเลี้ยง, GND |
+| MPU6050 ขึ้น `i2cWriteReadNonStop returned Error -1` ตอนเริ่มหรือจบ pulse | ปิดไฟและถอดโหลด solenoid จาก Relay แล้วทดสอบใหม่ ถ้า error หาย ให้ตรวจไฟเลี้ยงและวงจรป้องกันแรงดันย้อนของ solenoid ถ้ายังขึ้น ให้ใช้ `mpu6050_test` และตรวจ SDA/SCL, ไฟเลี้ยง, GND |
 | HX711 ขึ้น `unavailable/stale` หรือชั่งแล้วน้ำหนักค้าง | ใช้ `hx711_test` ดู raw ตอนวางและยกน้ำหนัก ถ้าค้าง 0 หรือไม่พร้อมอ่าน ให้ตรวจสายและไฟก่อนคาลิเบรต |
 | HX711 คลาดตอนว่าง | เก็บช่วงว่างและช่วงวางมวลที่ชั่งจริงแยกกัน แล้วคำนวณ `factor = (loaded_mean - empty_mean) / reference_kg` |
 
@@ -61,6 +63,6 @@ python3 test/verify_mqtt_tool.py
 python3 test/verify_broker.py
 ```
 
-Build และ smoke test ของ mapping `lock` → HIGH / `unlock` → LOW เคยผ่านด้วย GPIO และเครือข่ายจำลอง การยืนยันกับโหลดจริงต้องทดสอบแยก ส่วน `verify_broker.py` ต้องใช้ Mosquitto ในเครื่อง
+Smoke test จำลอง GPIO และเครือข่ายเพื่อตรวจ pulse, cooldown และ ACK ส่วน `verify_broker.py` ต้องใช้ Mosquitto ในเครื่อง
 
 ถ้าต้องตรวจ broker แบบ loopback ใช้ `python3 tools/mqtt/start_broker.py` ตามด้วย `python3 scripts/mqtt_test.py --self-test` แล้วหยุดด้วย `python3 tools/mqtt/start_broker.py --stop` เครื่องมือ `mqtt_test.py` ใช้ส่งคำสั่งกับ `locker_full` แบบ shared-v1 ตาม [contract](../../SHARED_MQTT_CONTRACT.md) สำหรับโหมด Gateway ใช้คำสั่งด้านบน

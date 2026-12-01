@@ -52,6 +52,8 @@ inline SensorSnapshot sensorData;
 inline uint32_t motionMaxGapMs=0,lastMotion=0,lastWeight=0,lastTemp=0;
 inline bool sampledMotion=false,sampledWeight=false,sampledTemp=false;
 inline void initSensors(){sensorData={};sampledMotion=sampledWeight=sampledTemp=false;}
+inline void tareWeight(){}
+inline void reportWeightDebug(){}
 inline bool readWeight(float&w){++weightReads;w=.44;return true;}
 inline bool readMotion(MotionData&m){++motionReads;m={0,0,9.3,0,0,0,9.3,0,0};return true;}
 inline bool readTemperature(float&t){++tempReads;t=25;return true;}
@@ -117,7 +119,7 @@ public:
    auto data=incoming;incoming.clear();char topic[]="locker/01/command";
    bool wasActive=solenoidActive;
    callback(topic,(byte*)data.data(),data.size());
-   assert((!solenoidActive||(SOLENOID_HOLD_MODE&&wasActive))&&!buzzerTimed); // Never energize a new output inside the callback.
+   assert((!solenoidActive||wasActive)&&!buzzerTimed); // Never energize a new output inside the callback.
    clockMs+=callbackStall;
   }
   return true;
@@ -207,7 +209,9 @@ def run_checks(source, label, net=0, extra_flags=(), sensor_stub=sensors, extra_
         headers['esp_system.h']='#pragma once\ninline unsigned esp_random(){static unsigned n=123;return ++n;}\n'
         headers.update(extra_headers or {})
         for name,text in headers.items():
-            (root/name).write_text(text)
+            header = root / name
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text(text)
         args=['clang++','-std=c++17','-DSENSOR_INTERVAL=100','-DACTUATOR_DIAGNOSTICS=1',f'-DENABLE_NETWORK={net}',*extra_flags,
               '-I'+str(root),'-I'+str(p/'include'),'-I'+str(p/'.pio/libdeps/locker_full/ArduinoJson/src'),str(root/'test.cpp'),'-o',str(root/'check')]
         result=subprocess.run(args,capture_output=True,text=True)

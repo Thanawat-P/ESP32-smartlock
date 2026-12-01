@@ -82,11 +82,12 @@ void printTestCommands() {
     Serial.println("Serial tests: type one letter, then Enter:");
     Serial.printf("  b = buzzer beep (%u ms)\n", static_cast<unsigned>(BUZZER_TEST_MS));
 #if SOLENOID_HOLD_MODE
-    Serial.println("  s = lock (HIGH hold); x or MQTT unlock = unlock (LOW/off)");
+    Serial.println("  s = unlock hold until x/MQTT lock or detected MQTT disconnect");
 #else
-    Serial.printf("  s = solenoid pulse (%u ms)\n", static_cast<unsigned>(SOLENOID_PULSE_MS));
+    Serial.printf("  s = unlock (up to %u ms), then relay off\n", static_cast<unsigned>(SOLENOID_PULSE_MS));
 #endif
-    Serial.println("  x = buzzer off / relay inactive (if enabled)");
+    Serial.println("  x = lock (relay off) and stop buzzer");
+    Serial.println("  t = tare after confirming the platform is empty and still");
     Serial.println("  h = show this help");
 }
 
@@ -101,22 +102,23 @@ void handleTestCommands() {
         const char input = Serial.read();
         if (input == '\r' || input == '\n') {
             if (invalidLine) {
-                Serial.println("Invalid command: use b, s, x or h, then Enter");
+                Serial.println("Invalid command: use b, s, x, t or h, then Enter");
             } else {
                 switch (command) {
                     case 'b': testBuzzer(); break;
                     case 's':
-#if SOLENOID_HOLD_MODE
-                        if (!lockLocker()) Serial.println("Lock request ignored: active/pending, resting, or disabled");
-#else
-                        if (!unlockLocker()) Serial.println("Solenoid request ignored: active/pending, resting, or disabled");
-#endif
+                        if (!unlockLocker()) Serial.println("Unlock request ignored: active/pending, resting, or disabled");
                         break;
                     case 'x': stopActuators(); break;
+                    case 't':
+                        if (solenoidActive || timedActuatorBusy() || alertManager.weightArmed)
+                            Serial.println("HX711 tare refused: actuator busy or weight alarm armed");
+                        else tareWeight();
+                        break;
                     case 'h': printTestCommands(); break;
                     case 0: break;  // Empty line / second half of CRLF.
                     default:
-                        Serial.println("Unknown command: use b, s, x or h");
+                        Serial.println("Unknown command: use b, s, x, t or h");
                 }
             }
             command = 0;
@@ -175,6 +177,7 @@ void reportSensorData() {
     } else if (readingFresh(sensorData.rawWeight, millis(), WEIGHT_MAX_AGE_MS)) {
         Serial.printf("HX711 raw: %ld counts (not kg)\n", sensorData.rawWeight.value);
     } else Serial.println("HX711 unavailable/stale");
+    reportWeightDebug();
     updateActuators();
 
     if (readingUsable(sensorData.motion, millis(), MOTION_MAX_AGE_MS, validMotion)) {
@@ -220,7 +223,7 @@ void loop() {
     serviceMQTTActuatorEvents();
 #endif
     pollSensors(updateActuators);
-    const bool authorizedAccess = (!SOLENOID_HOLD_MODE && (solenoidPending || solenoidActive)) ||
+    const bool authorizedAccess = solenoidPending || solenoidActive ||
                                   unlockRequestSequence != lastAuthorizedUnlock;
     lastAuthorizedUnlock = unlockRequestSequence;
     alertManager.update(sensorData, millis(), authorizedAccess);
@@ -237,7 +240,7 @@ void loop() {
 
 #if ENABLE_NETWORK
     checkMQTTSensorHealth(); // Observe acquisition/alert transitions before synchronous network calls.
-    // No synchronous network library calls while a timed output is active.
+    // MQTT stays available during a hold so it can receive lock while HIGH.
     // MQTT requests queue pulses; updateActuators starts them after mqttLoop returns.
     if (!timedActuatorBusy()) {
         connectWiFi();

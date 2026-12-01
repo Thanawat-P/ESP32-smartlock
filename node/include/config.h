@@ -1,6 +1,8 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include <stdint.h>
+
 // Copy secrets.example.h to secrets.h for full-mode integration.
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -133,13 +135,15 @@
 #define ACTUATOR_DIAGNOSTICS 0
 #endif
 
-// Preliminary HX711 recalibration: user-supplied empty offset 9247 counts.
-// Loaded mean 11671.1333: last 30 samples (845-874) of the new log; ~0.440 kg
-// (estimated full 420 ml bottle, not a certified/measured reference mass).
-// Factor is signed raw counts/kg; replace after calibration with known masses.
+// Preliminary HX711 calibration using matched stable plateaus from the latest log.
+// Empty: 81 samples, mean 7529.7654. Loaded: 39 samples, mean 10371.2051.
+// Reference: 0.600 kg estimated from water volume, without a measured bottle mass.
+// Factor is raw counts/kg.
 #define HX711_CALIBRATED 1
-#define HX711_ZERO_OFFSET 9247L
-#define HX711_CALIBRATION_FACTOR 5509.3939f
+#ifndef HX711_WEIGHT_DIAGNOSTICS
+#define HX711_WEIGHT_DIAGNOSTICS 1
+#endif
+#define HX711_CALIBRATION_FACTOR 4735.3419f
 
 // User reports the original solenoid_test now operates the relay/solenoid.
 // Enable commands only; initialization does not pulse the solenoid.
@@ -153,19 +157,21 @@
 #define BUZZER_REMOTE_MIN_MS 100UL
 #define BUZZER_REMOTE_MAX_MS 1000UL
 
-// Retain the levels from the original relay test reported working by the user:
-// HIGH for a 500 ms pulse, LOW for idle. No lock-state feedback is available.
+// Spring-side mounting: relay OFF (LOW) lets the bolt extend. Energize HIGH to
+// retract the bolt while unlocked. GPIO does not report bolt position.
 #define SOLENOID_ACTIVE_LEVEL HIGH
 #define SOLENOID_INACTIVE_LEVEL LOW
 #define SOLENOID_PULSE_MS 500
-// User verified: HIGH extends/locks, LOW retracts/unlocks in hold installation.
-// Compatibility environment opts into HIGH lock hold until unlock/x/reset.
-// Requires a continuous-duty solenoid; no physical position feedback or cutoff.
 #ifndef SOLENOID_HOLD_MODE
 #define SOLENOID_HOLD_MODE 0
 #endif
-// Minimum inactive interval, matching the standalone relay test.
+#if SOLENOID_HOLD_MODE && (!MQTT_LEGACY_COMPAT || !ENABLE_NETWORK)
+#error "Power-to-unlock hold requires the Gateway compatibility ACK contract"
+#endif
+// Existing cooldown. Increase if the installed coil requires a longer rest.
+#ifndef SOLENOID_REST_MS
 #define SOLENOID_REST_MS 5000UL
+#endif
 #define SOLENOID_POLARITY_VERIFIED 1
 
 #if ENABLE_ACTUATORS && !SOLENOID_POLARITY_VERIFIED

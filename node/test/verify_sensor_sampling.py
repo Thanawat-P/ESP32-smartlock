@@ -2,6 +2,18 @@
 """Check actual acquisition/cache scheduling with simulated buses, not real timing."""
 from verify_nonblocking import run_checks, p
 headers = {
+'Preferences.h': r'''
+#pragma once
+inline int32_t nvsZero = 7530;
+inline unsigned nvsWrites = 0;
+class Preferences {
+public:
+ bool begin(const char*, bool) { return true; }
+ int32_t getInt(const char*, int32_t fallback) { return nvsZero ? nvsZero : fallback; }
+ size_t putInt(const char*, int32_t value) { nvsZero = value; ++nvsWrites; return sizeof(value); }
+ void end() {}
+};
+''',
 'Wire.h': r'''
 #pragma once
 inline bool wireError=false,shortRead=false;
@@ -17,7 +29,7 @@ struct WireMock{
 ''',
 'HX711.h': r'''
 #pragma once
-inline bool hxReady=true;inline int hxReads=0;inline long hxRaw=11671;
+inline bool hxReady=true;inline int hxReads=0;inline long hxRaw=10371;
 class HX711{public:
  void begin(int,int){}
  bool is_ready(){return hxReady;}
@@ -63,7 +75,7 @@ int main(){
  assert(sensorData.motion.valid&&sensorData.weight.valid);
  assert(fabsf(sensorData.motion.value.ax-9.80665f)<.0001f);
  assert(fabsf(sensorData.motion.value.gx-.034906585f)<.00001f);
- assert(fabsf(sensorData.weight.value-.440f)<.0001f);
+ assert(fabsf(sensorData.weight.value-.600f)<.0001f);
  clockMs=19;pollSensors();assert(wireRequests==1&&hxReads==1);
  clockMs=20;pollSensors();assert(wireRequests==2&&hxReads==1);
  clockMs=100;pollSensors();assert(wireRequests==3&&hxReads==2);
@@ -81,8 +93,8 @@ int main(){
  clockMs=2750;tempValue=std::numeric_limits<float>::quiet_NaN();pollSensors();assert(!sensorData.temperature.valid);
  clockMs=3750;tempValue=50;pollSensors();assert(sensorData.temperature.valid&&tempReads==4);
  assert(addressSearches==1); // No repeated ROM searches.
- hxRaw=9203;clockMs=3900;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
- hxRaw=9247;clockMs+=100;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
+ hxRaw=7486;clockMs=3900;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
+ hxRaw=7530;clockMs+=100;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
  hxRaw=0;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
  hxRaw=70000;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
  assert(validTemperature(-55)&&validTemperature(125)&&!validTemperature(-55.01f)&&!validTemperature(125.01f));
@@ -109,7 +121,7 @@ int main(){
  assert(weightMessages()==0&&!status()["weight_valid"].as<bool>());
  clockMs=3000;pollSensors();checkMQTTSensorHealth();assert(mqttCount==1);
  assert(event(0)["event"]=="sensor_error"&&event(0)["sensor"]=="hx711"&&event(0)["state"]=="active");
- hxReady=true;hxRaw=11671;clockMs=3100;pollSensors();checkMQTTSensorHealth();assert(event(1)["state"]=="clear");
+ hxReady=true;hxRaw=10371;clockMs=3100;pollSensors();checkMQTTSensorHealth();assert(event(1)["state"]=="clear");
  assert(status()["weight_valid"].as<bool>());reportSensorData();assert(weightMessages()==1);
  hxReady=false;clockMs=3500;pollSensors();assert(status()["weight_valid"].as<bool>());
  clockMs=3601;pollSensors();checkMQTTSensorHealth();assert(!status()["weight_valid"].as<bool>()&&event(2)["state"]=="active");
@@ -120,7 +132,7 @@ int main(){
   hxRaw=raw;clockMs+=100;pollSensors();assert(!sensorData.weight.valid&&!status()["weight_valid"].as<bool>());
   reportSensorData();assert(weightMessages()==count);
  }
- hxRaw=9203;clockMs+=100;pollSensors();assert(status()["weight_valid"].as<bool>());
+ hxRaw=7486;clockMs+=100;pollSensors();assert(status()["weight_valid"].as<bool>());
  Serial.output.clear();size_t first=published.size();reportSensorData();
  assert(weightMessages()==count+1&&Serial.output.find("HX711 Weight: 0.000 kg")!=std::string::npos);
  assert(publishedTopics[first]==TOPIC_WEIGHT);
@@ -134,6 +146,60 @@ int main(){
 }
 '''.replace('SENSORS',str(p/'include/sensors.h')).replace('SOURCE',str(p/'src/locker_main.cpp'))
 
+baseline = r'''
+#include "SENSORS"
+#include "SOURCE"
+
+void samples(long raw, unsigned count = 10) {
+    hxRaw = raw;
+    for (unsigned i = 0; i < count; ++i) {
+        clockMs += 100;
+        pollSensors();
+    }
+}
+void tare() {
+    Serial.input = "t\n";
+    handleTestCommands();
+}
+int main() {
+    nvsZero = 0;
+    initActuators();
+    initSensors();
+    samples(8000);
+    assert(!sensorData.weight.valid && nvsWrites == 0); // No guessing on first boot.
+    tare();
+    samples(10841, 3);
+    assert(fabsf(sensorData.weight.value - .600f) < .001f);
+    samples(10841, 120);
+    assert(weightBaseline.baseline == 8000 && nvsWrites == 1);
+    initSensors();
+    samples(10841, 3);
+    assert(weightBaseline.baseline == 8000 && fabsf(sensorData.weight.value - .600f) < .001f);
+    samples(8000);
+    assert(sensorData.weight.value == 0 && !weightBaseline.loaded);
+    samples(7000);
+    assert(!sensorData.weight.valid && weightBaseline.baseline == 8000);
+    samples(7400, 1);
+    tare();
+    assert(nvsWrites == 1); // Mixed or unstable samples cannot set zero.
+    samples(7000);
+    alertManager.weightArmed = true;
+    tare();
+    assert(nvsWrites == 1); // An armed weight alarm cannot be cleared by tare.
+    alertManager.weightArmed = false;
+    tare();
+    assert(weightBaseline.baseline == 7000 && nvsWrites == 2);
+    samples(9841, 3);
+    assert(fabsf(sensorData.weight.value - .600f) < .001f);
+    samples(7000);
+    assert(sensorData.weight.value == 0 && !weightBaseline.loaded);
+    samples(7390, 1);
+    assert(sensorData.weight.value == 0 && nvsWrites == 2); // Median rejects one spike.
+    puts("PASS");
+}
+'''.replace('SENSORS',str(p/'include/sensors.h')).replace('SOURCE',str(p/'src/locker_main.cpp'))
+
 if __name__=='__main__':
     run_checks(source,'Acquisition scheduling, readiness, shared ranges, I2C failure, SI units, asynchronous temperature', sensor_stub='', extra_headers=headers)
     run_checks(integration,'Actual acquisition -> telemetry/status/health consistency; negative/zero/stale/over-range', net=1, sensor_stub='', extra_headers=headers)
+    run_checks(baseline, 'Manual tare, drift, frozen loaded baseline, reboot and noise', sensor_stub='', extra_headers=headers)
