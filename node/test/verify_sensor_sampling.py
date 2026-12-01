@@ -93,7 +93,7 @@ int main(){
  clockMs=2750;tempValue=std::numeric_limits<float>::quiet_NaN();pollSensors();assert(!sensorData.temperature.valid);
  clockMs=3750;tempValue=50;pollSensors();assert(sensorData.temperature.valid&&tempReads==4);
  assert(addressSearches==1); // No repeated ROM searches.
- hxRaw=7486;clockMs=3900;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
+ hxRaw=7486;clockMs=3900;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value>.59f);
  hxRaw=7530;clockMs+=100;pollSensors();assert(sensorData.weight.valid&&sensorData.weight.value==0);
  hxRaw=0;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
  hxRaw=70000;clockMs+=100;pollSensors();assert(!sensorData.weight.valid);
@@ -194,7 +194,28 @@ int main() {
     samples(7000);
     assert(sensorData.weight.value == 0 && !weightBaseline.loaded);
     samples(7390, 1);
-    assert(sensorData.weight.value == 0 && nvsWrites == 2); // Median rejects one spike.
+    assert(sensorData.weight.value == 0 && nvsWrites == 2); // Debounce rejects one spike.
+    samples(7000, 1);
+    samples(9841, 1);
+    assert(sensorData.weight.value == 0 && weightBaseline.poolCount == 0);
+    samples(9841, 1);
+    assert(fabsf(sensorData.weight.value - .600f) < .001f && weightBaseline.poolCount == 1);
+    samples(9936, 1);
+    assert(fabsf(sensorData.weight.value - .610f) < .001f && weightBaseline.poolCount == 2);
+    samples(10788, 2);
+    assert(fabsf(sensorData.weight.value - .800f) < .001f && weightBaseline.poolCount == 1);
+    samples(10835, 20);
+    assert(fabsf(sensorData.weight.value - .810f) < .001f && weightBaseline.poolCount == 10);
+    samples(8421, 2);
+    assert(fabsf(sensorData.weight.value - .300f) < .001f && weightBaseline.poolCount == 1);
+    samples(7000, 1);
+    assert(sensorData.weight.value > .29f);
+    samples(7000, 1);
+    assert(sensorData.weight.value == 0 && weightBaseline.poolCount == 0);
+    samples(7150, 2); // Between 20 g and 50 g: keep EMPTY, but leave alarm input available.
+    assert(sensorData.weight.value == 0 && sensorData.fastWeight.valid && sensorData.fastWeight.value > .03f);
+    samples(9841, 2);
+    assert(fabsf(sensorData.weight.value - .600f) < .001f && weightBaseline.poolCount == 1);
     puts("PASS");
 }
 '''.replace('SENSORS',str(p/'include/sensors.h')).replace('SOURCE',str(p/'src/locker_main.cpp'))

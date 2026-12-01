@@ -226,7 +226,7 @@ void loop() {
     const bool authorizedAccess = solenoidPending || solenoidActive ||
                                   unlockRequestSequence != lastAuthorizedUnlock;
     lastAuthorizedUnlock = unlockRequestSequence;
-    alertManager.update(sensorData, millis(), authorizedAccess);
+    alertManager.update(sensorData, millis(), authorizedAccess, &sensorData.fastWeight);
 #if MOTION_SAMPLE_DIAGNOSTICS
     static uint32_t diagnosticSequence=0;
     if (sensorData.motion.sequence != diagnosticSequence) {

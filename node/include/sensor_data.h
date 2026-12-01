@@ -23,6 +23,7 @@ struct SensorSnapshot {
     SensorReading<float> weight;
     SensorReading<float> temperature;
     SensorReading<long> rawWeight;
+    SensorReading<float> fastWeight;
 };
 
 template <typename T>

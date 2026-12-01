@@ -80,6 +80,13 @@
 #define I2C_TIMEOUT_MS 20
 #define MOTION_SAMPLE_MS 20UL
 #define WEIGHT_SAMPLE_MS 100UL
+constexpr float WEIGHT_EMPTY_KG = 0.020f;
+constexpr float WEIGHT_LOADED_KG = 0.050f;
+constexpr float WEIGHT_STEP_KG = 0.100f;
+constexpr unsigned WEIGHT_AVERAGE_SAMPLES = 10;
+constexpr unsigned WEIGHT_CONFIRM_SAMPLES = 2;
+static_assert(WEIGHT_EMPTY_KG < WEIGHT_LOADED_KG && WEIGHT_AVERAGE_SAMPLES > 0 &&
+              WEIGHT_CONFIRM_SAMPLES > 0, "Invalid HX711 filter configuration");
 #define TEMPERATURE_SAMPLE_MS 1000UL
 #define MOTION_MAX_AGE_MS 100UL
 #define WEIGHT_MAX_AGE_MS 500UL

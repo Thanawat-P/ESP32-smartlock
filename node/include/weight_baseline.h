@@ -9,7 +9,30 @@
 struct WeightBaseline {
     static constexpr unsigned WindowSize = 10;
     static constexpr long StabilityCounts = 200; // Initial noise allowance, in raw counts.
-    static constexpr long LoadedCounts = 2 * StabilityCounts;
+    enum class Change { None, Add, Remove, Raise, Lower };
+    float pool[WEIGHT_AVERAGE_SAMPLES]{};
+    float sumKg = 0;
+    unsigned poolCount = 0, poolNext = 0, confirmations = 0;
+    Change candidate = Change::None;
+    bool stateKnown = false;
+    const char* resetReason = "startup";
+    uint32_t sampleGapMs = 0;
+
+    void resetFilter(const char* reason) {
+        sumKg = 0;
+        poolCount = poolNext = confirmations = 0;
+        candidate = Change::None;
+        resetReason = reason;
+    }
+
+    float addWeight(float kg) {
+        if (poolCount == WEIGHT_AVERAGE_SAMPLES) sumKg -= pool[poolNext];
+        else ++poolCount;
+        pool[poolNext] = kg;
+        sumKg += kg;
+        poolNext = (poolNext + 1) % WEIGHT_AVERAGE_SAMPLES;
+        return sumKg / poolCount;
+    }
     long samples[WindowSize]{};
     unsigned count = 0;
     unsigned next = 0;
@@ -32,8 +55,11 @@ struct WeightBaseline {
 
     void observe(long value, uint32_t now) {
         raw = value;
-        if (!rawValid(value) || uint32_t(now - lastSample) > WEIGHT_MAX_AGE_MS) {
+        sampleGapMs = count ? uint32_t(now - lastSample) : 0;
+        if (!rawValid(value) || sampleGapMs > WEIGHT_MAX_AGE_MS) {
             count = next = 0;
+            stateKnown = false;
+            resetFilter(rawValid(value) ? "sample gap" : "invalid raw");
         }
         lastSample = now;
         if (!rawValid(value)) return;
@@ -76,20 +102,63 @@ struct WeightBaseline {
         baseline = zero;
         baselineValid = true;
         loaded = false;
+        stateKnown = true;
+        resetFilter("manual tare");
         return saved ? "HX711 tare applied and saved" : "HX711 tare applied in RAM; NVS save failed";
     }
 
-    bool calculate(float& weight) {
+    bool convert(long value, float& kg) const {
         if (!count || !baselineValid) return false;
-        const long delta = filtered - baseline;
-        if (delta >= LoadedCounts) loaded = true;
-        if (delta >= -StabilityCounts && delta <= StabilityCounts && stable(lastSample)) loaded = false;
-        // A large negative shift is ambiguous, so suppress it rather than publish fake zero.
+        const long delta = value - baseline;
         if (delta < -StabilityCounts) return false;
-        const float kg = delta / HX711_CALIBRATION_FACTOR;
-        if (!isfinite(kg)) return false;
-        weight = kg > 0.0f ? kg : 0.0f;
-        return validWeight(weight);
+        const float measured = delta / HX711_CALIBRATION_FACTOR;
+        if (!isfinite(measured)) return false;
+        kg = measured > 0.0f ? measured : 0.0f;
+        return validWeight(kg);
+    }
+
+    // The alarm path retains the former median of three, independent of the
+    // display deadband and averaging. Tare still uses the separate raw window.
+    bool alarmWeight(float& kg) const { return convert(filtered, kg); }
+
+    bool calculate(float& weight) {
+        float instant;
+        if (!convert(raw, instant)) {
+            resetFilter("invalid weight");
+            stateKnown = false;
+            return false;
+        }
+        if (!stateKnown) {
+            if (instant > WEIGHT_EMPTY_KG && instant < WEIGHT_LOADED_KG) return false;
+            loaded = instant >= WEIGHT_LOADED_KG;
+            stateKnown = true;
+            resetFilter("new reading");
+            weight = loaded ? addWeight(instant) : 0.0f;
+            return true;
+        }
+
+        const float average = poolCount ? sumKg / poolCount : 0.0f;
+        Change change = Change::None;
+        if (!loaded && instant >= WEIGHT_LOADED_KG) change = Change::Add;
+        else if (loaded && instant <= WEIGHT_EMPTY_KG) change = Change::Remove;
+        else if (loaded && instant - average >= WEIGHT_STEP_KG) change = Change::Raise;
+        else if (loaded && average - instant >= WEIGHT_STEP_KG) change = Change::Lower;
+
+        if (change != Change::None) {
+            if (candidate != change) confirmations = 0;
+            candidate = change;
+            if (++confirmations < WEIGHT_CONFIRM_SAMPLES) {
+                weight = average;
+                return true;
+            }
+            loaded = change != Change::Remove;
+            resetFilter(change == Change::Add ? "loaded" : (loaded ? "weight step" : "empty"));
+        } else {
+            candidate = Change::None;
+            confirmations = 0;
+        }
+        weight = loaded ? addWeight(instant) : 0.0f;
+        return true;
     }
 
     void print(uint32_t now, bool weightValid, float weight) const {
@@ -99,9 +168,12 @@ struct WeightBaseline {
                           baseline, unsigned(baselineValid));
             return;
         }
-        Serial.printf("HX711 raw=%ld filtered=%ld baseline=%ld valid=%u diff=%ld kg=%.3f state=%s stability=%s baseline_mode=frozen\n",
-                      raw, filtered, baseline, unsigned(baselineValid), baselineValid ? filtered - baseline : 0L,
-                      weightValid ? weight : NAN, !weightValid ? "UNKNOWN" : (loaded ? "LOADED" : (stable(now) && labs(filtered - baseline) <= StabilityCounts ? "EMPTY_ESTIMATE" : "UNKNOWN")),
+        float instant;
+        const bool instantValid = convert(raw, instant);
+        Serial.printf("HX711 raw=%ld fast_raw=%ld baseline=%ld valid=%u instant_kg=%.3f filtered_kg=%.3f state=%s samples=%u hz=%.1f reset=%s tare_window=%s\n",
+                      raw, filtered, baseline, unsigned(baselineValid), instantValid ? instant : NAN,
+                      weightValid ? weight : NAN, weightValid ? (loaded ? "LOADED" : "EMPTY_ESTIMATE") : "UNKNOWN",
+                      poolCount, sampleGapMs ? 1000.0 / sampleGapMs : 0.0, resetReason,
                       stable(now) ? "stable" : "collecting/unstable");
     }
 };

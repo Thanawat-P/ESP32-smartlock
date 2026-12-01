@@ -41,7 +41,7 @@ inline void tareWeight() {
         return;
     }
     Serial.println(weightBaseline.tare(millis()));
-    sensorData.weight.valid = false;
+    sensorData.weight.valid = sensorData.fastWeight.valid = false;
 }
 
 inline void reportWeightDebug() {
@@ -208,21 +208,25 @@ inline void pollSensors(void (*service)() = nullptr) {
     if ((!weightAttempted || uint32_t(now - lastWeightSample) >= WEIGHT_SAMPLE_MS) && scale.is_ready()) {
         weightAttempted = true;
         lastWeightSample = now;
-        sensorData.weight.valid = false;
+        sensorData.weight.valid = sensorData.fastWeight.valid = false;
         const long raw = scale.read();
         sensorData.rawWeight.value = raw;
         sensorData.rawWeight.valid = WeightBaseline::rawValid(raw);
 #if HX711_CALIBRATED
         weightBaseline.observe(raw, millis());
         sensorData.weight.valid = weightBaseline.calculate(sensorData.weight.value);
+        sensorData.fastWeight.valid = weightBaseline.alarmWeight(sensorData.fastWeight.value);
 #endif
         sensorData.weight.timestamp = sensorData.rawWeight.timestamp = millis();
         ++sensorData.weight.sequence;
+        sensorData.fastWeight.timestamp = sensorData.weight.timestamp;
+        sensorData.fastWeight.sequence = sensorData.weight.sequence;
         ++sensorData.rawWeight.sequence;
     }
     // A not-ready cache ages out permanently until a new valid sample arrives;
     // it must not become fresh again after a complete millis() rollover.
     if (!readingFresh(sensorData.weight, millis(), WEIGHT_MAX_AGE_MS)) sensorData.weight.valid = false;
+    if (!readingFresh(sensorData.fastWeight, millis(), WEIGHT_MAX_AGE_MS)) sensorData.fastWeight.valid = false;
     if (!readingFresh(sensorData.rawWeight, millis(), WEIGHT_MAX_AGE_MS)) sensorData.rawWeight.valid = false;
     if (service) service();
     now = millis();

@@ -244,7 +244,8 @@ struct AlertManager {
         return true;
     }
 
-    void update(const SensorSnapshot& data, uint32_t now, bool authorizedAccess = false) {
+    void update(const SensorSnapshot& data, uint32_t now, bool authorizedAccess = false,
+                const SensorReading<float>* fastWeight = nullptr) {
         if (authorizedAccess) disarmWeightMonitoring(); // Unlock never automatically rearms.
         const auto& mr = data.motion;
         if (!readingFresh(mr, now, MOTION_MAX_AGE_MS) || !validMotion(mr.value)) {
@@ -298,7 +299,7 @@ struct AlertManager {
                      TEMPERATURE_CONFIRM_MS, 0, tr.value, TEMPERATURE_ALERT_C, now);
         }
 
-        const auto& wr = data.weight;
+        const auto& wr = fastWeight ? *fastWeight : data.weight;
         if (!ENABLE_WEIGHT_ALERTS || !weightArmed || authorizedAccess) return;
         if (!readingUsable(wr, now, WEIGHT_MAX_AGE_MS, validWeight)) {
             weight.interrupt(); weightContinuous = false;
