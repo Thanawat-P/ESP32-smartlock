@@ -119,7 +119,7 @@ def validate(topic,body):
  if suffix in ('weight','temperature','motion'):
   if require(d,'device_id',str)!=DEVICE_ID:raise ValueError('Wrong device')
   uint32(d,'timestamp')
-  if suffix=='weight':number(d,'weight_kg',high=10)
+  if suffix=='weight':number(d,'weight_kg',0,10)
   elif suffix=='temperature':number(d,'temperature_c',-55,125)
   else:
    for k in ('ax','ay','az'):number(d,k,-100,100)

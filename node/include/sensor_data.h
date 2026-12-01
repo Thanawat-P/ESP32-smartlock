@@ -37,8 +37,7 @@ inline float vectorMagnitude(float x, float y, float z) {
 // Shared-v1 measurement sanity limits, separate from gateway business limits.
 // Plausibility and freshness do not prove electrical sensor connectivity.
 inline bool validWeight(float value) {
-    // Keep negative calibrated readings visible while checking the zero offset.
-    return isfinite(value) && value <= 10.0f;
+    return isfinite(value) && value >= 0.0f && value <= 10.0f;
 }
 
 inline bool validMotion(const MotionData& m) {

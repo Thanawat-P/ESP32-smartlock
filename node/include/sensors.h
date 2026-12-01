@@ -44,8 +44,6 @@ inline void initSensors() {
 
     // Load Cell
     scale.begin(HX711_DOUT, HX711_SCK);
-    scale.set_scale(HX711_CALIBRATION_FACTOR);
-    scale.set_offset(HX711_ZERO_OFFSET);
     // Never auto-tare on reboot: a stored item may still be on the scale.
 
     Serial.println("HX711 initialized");
@@ -97,8 +95,13 @@ inline bool readWeight(float &weight) {
         return false;
     }
 
-    weight = scale.get_units(1);
+    const long raw = scale.read();
+    // This installation has returned all-zero samples during a signal fault.
+    if (raw == 0) return false;
 
+    const float calibrated = (raw - HX711_ZERO_OFFSET) / HX711_CALIBRATION_FACTOR;
+    if (!isfinite(calibrated)) return false;
+    weight = calibrated > 0.0f ? calibrated : 0.0f;
     return validWeight(weight);
 }
 
